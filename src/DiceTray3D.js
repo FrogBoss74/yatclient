@@ -599,7 +599,7 @@ export default function DiceTray3D({
       }
     }
 
-    renderer.domElement.style.touchAction = 'pan-y';
+    renderer.domElement.style.touchAction = 'pan-x pan-y';
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);

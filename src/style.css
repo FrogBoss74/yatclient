@@ -1139,21 +1139,38 @@ select:focus {
 
 @media (max-width: 920px) {
   .mobile-tab-bar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    padding: 5px;
-    background: rgba(15, 27, 38, 0.92);
-    border: 1px solid rgba(212, 168, 83, 0.3);
-    border-radius: 13px;
     position: sticky;
     top: 4px;
     z-index: 60;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    padding: 5px;
+    background: rgba(15, 27, 38, 0.92);
+    border: 1px solid rgba(212, 168, 83, 0.32);
+    border-radius: 13px;
     backdrop-filter: blur(10px);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+
+  .mobile-tab-slider {
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 5px;
+    width: calc(50% - 5px);
+    border-radius: 9px;
+    background: linear-gradient(135deg, #27995d 0%, #196b40 100%);
+    box-shadow: 0 3px 10px rgba(25, 107, 64, 0.5);
+    will-change: transform;
+    pointer-events: none;
+    z-index: 0;
   }
 
   .mobile-tab-btn {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1164,12 +1181,11 @@ select:focus {
     color: #9cb0c4;
     font-size: 0.95rem;
     font-weight: 700;
+    transition: color 0.15s ease;
   }
 
   .mobile-tab-btn.active {
-    background: linear-gradient(135deg, #27995d 0%, #196b40 100%);
     color: #fff;
-    box-shadow: 0 3px 10px rgba(25, 107, 64, 0.45);
   }
 
   .mobile-tab-badge {
@@ -1190,13 +1206,35 @@ select:focus {
     font-size: 0.88rem;
   }
 
-  /* Toggle between Board page and Scorecard page */
-  .game-layout.mobile-view-board .score-col {
+  /* Thumb-following horizontal scroll-snap pager between Board and Scorecard */
+  .game-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .game-layout {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0;
+  }
+
+  .game-layout::-webkit-scrollbar {
     display: none;
   }
 
-  .game-layout.mobile-view-score .stage-col {
-    display: none;
+  .game-layout .stage-col,
+  .game-layout .score-col {
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 100%;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    padding: 0 2px;
   }
 
   /* Make the 3D dice tray big & tall on phones */
