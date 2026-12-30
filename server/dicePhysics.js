@@ -1,5 +1,5 @@
 // Server-side 3D physics dice simulator using cannon-es.
-// Runs a deterministic throw in ~2ms and returns compact keyframes + final face values
+// Runs a deterministic throw in ~20ms and returns compact keyframes + final face values
 // so all connected clients play back the exact same 3D roll with zero drift.
 
 const CANNON = require('cannon-es');
@@ -8,7 +8,8 @@ const CANNON = require('cannon-es');
 const TRAY = {
   width: 9.0,       // X: -4.5 to +4.5
   depth: 6.4,       // Z: -3.2 to +3.2
-  wallHeight: 3.5,
+  wallHeight: 14.0, // Tall invisible containment walls so dice NEVER escape the tray
+  ceilingY: 8.0,    // Invisible ceiling cap
   dieSize: 1.0,
 };
 
@@ -33,7 +34,6 @@ const VALUE_TO_QUAT = {
   4: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
 };
 
-// Resting slots for held dice along the front wooden rail
 function getHoldSlotPosition(index) {
   const spacing = 1.45;
   const startX = -((5 - 1) * spacing) / 2;
@@ -63,8 +63,11 @@ function round3(n) {
   return Math.round(n * 1000) / 1000;
 }
 
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
 function randomQuaternion() {
-  // Uniform random unit quaternion (Shoemake's method)
   const u1 = Math.random();
   const u2 = Math.random() * Math.PI * 2;
   const u3 = Math.random() * Math.PI * 2;
@@ -78,19 +81,12 @@ function randomQuaternion() {
   );
 }
 
-/**
- * Simulate rolling all unheld dice inside the 3D tray.
- * @param {number[]} currentValues - Current 5 dice values [1..6] (or 0 before first roll)
- * @param {boolean[]} holdMask - 5 booleans; true = keep die on hold rail
- * @param {Array|null} previousFinalStates - Optional previous resting transforms
- * @returns {{ values: number[], frames: Array, finalStates: Array }}
- */
 function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
   const world = new CANNON.World({
-    gravity: new CANNON.Vec3(0, -28, 0),
+    gravity: new CANNON.Vec3(0, -30, 0),
   });
   world.broadphase = new CANNON.NaiveBroadphase();
-  world.solver.iterations = 12;
+  world.solver.iterations = 14;
 
   const diceMat = new CANNON.Material('dice');
   const floorMat = new CANNON.Material('floor');
@@ -98,20 +94,20 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
 
   world.addContactMaterial(
     new CANNON.ContactMaterial(diceMat, floorMat, {
-      friction: 0.42,
-      restitution: 0.42,
+      friction: 0.45,
+      restitution: 0.36,
     })
   );
   world.addContactMaterial(
     new CANNON.ContactMaterial(diceMat, wallMat, {
-      friction: 0.25,
-      restitution: 0.62,
+      friction: 0.3,
+      restitution: 0.48,
     })
   );
   world.addContactMaterial(
     new CANNON.ContactMaterial(diceMat, diceMat, {
-      friction: 0.3,
-      restitution: 0.5,
+      friction: 0.32,
+      restitution: 0.44,
     })
   );
 
@@ -121,10 +117,18 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
   floorBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   world.addBody(floorBody);
 
-  // 4 tray walls
-  const halfW = TRAY.width / 2;
-  const halfD = TRAY.depth / 2;
-  const wallThick = 0.5;
+  // Invisible ceiling so energetic collisions can never launch a die out of view
+  const ceilingBody = new CANNON.Body({ mass: 0, material: wallMat });
+  ceilingBody.addShape(new CANNON.Plane());
+  ceilingBody.quaternion.setFromEuler(Math.PI / 2, 0, 0);
+  ceilingBody.position.set(0, TRAY.ceilingY, 0);
+  world.addBody(ceilingBody);
+
+  // 4 tall containment walls inset slightly to match the inner padded velvet cushion
+  const padInset = 0.14;
+  const halfW = TRAY.width / 2 - padInset;
+  const halfD = TRAY.depth / 2 - padInset;
+  const wallThick = 1.0;
   const wallH = TRAY.wallHeight;
 
   const wallConfigs = [
@@ -141,8 +145,9 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
     world.addBody(wall);
   }
 
-  // Create bodies for unheld dice
   const halfDie = TRAY.dieSize / 2;
+  const maxX = halfW - halfDie - 0.04;
+  const maxZ = halfD - halfDie - 0.04;
   const dieShape = new CANNON.Box(new CANNON.Vec3(halfDie, halfDie, halfDie));
   const bodies = new Array(5).fill(null);
 
@@ -151,7 +156,6 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
     if (!holdMask[i]) rollingIndices.push(i);
   }
 
-  // Throw from left/back-left side into the center of the tray with lively spin
   const throwSide = Math.random() < 0.5 ? -1 : 1;
 
   rollingIndices.forEach((dieIndex, orderIdx) => {
@@ -159,56 +163,59 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
       mass: 1,
       material: diceMat,
       shape: dieShape,
-      linearDamping: 0.14,
-      angularDamping: 0.18,
+      linearDamping: 0.16,
+      angularDamping: 0.2,
     });
 
-    const spreadZ = (orderIdx - (rollingIndices.length - 1) / 2) * 1.15;
-    const startX = throwSide * randRange(2.4, 3.4) + randRange(-0.25, 0.25);
-    const startY = randRange(3.2, 4.6) + orderIdx * 0.22;
-    const startZ = Math.max(-halfD + 0.8, Math.min(halfD - 0.8, spreadZ + randRange(-0.35, 0.35)));
+    const spreadZ = (orderIdx - (rollingIndices.length - 1) / 2) * 0.95;
+    const startX = clamp(
+      throwSide * randRange(1.8, 2.7) + randRange(-0.2, 0.2),
+      -maxX + 0.2,
+      maxX - 0.2
+    );
+    const startY = randRange(2.1, 3.0) + orderIdx * 0.18;
+    const startZ = clamp(spreadZ + randRange(-0.25, 0.25), -maxZ + 0.3, maxZ - 0.3);
 
     body.position.set(startX, startY, startZ);
     body.quaternion.copy(randomQuaternion());
 
     body.velocity.set(
-      -throwSide * randRange(6.0, 10.5),
-      randRange(-2.5, 1.5),
-      randRange(-4.0, 4.0)
+      -throwSide * randRange(5.2, 8.6),
+      randRange(-2.2, -0.4),
+      randRange(-3.2, 3.2)
     );
 
     body.angularVelocity.set(
-      randRange(-18, 18),
-      randRange(-18, 18),
-      randRange(-18, 18)
+      randRange(-16, 16),
+      randRange(-16, 16),
+      randRange(-16, 16)
     );
 
     world.addBody(body);
     bodies[dieIndex] = body;
   });
 
-  // Helper to capture frame snapshot for all 5 dice
   const captureFrame = () => {
     const frame = [];
     for (let i = 0; i < 5; i++) {
       const b = bodies[i];
       if (b) {
         frame.push([
-          round3(b.position.x),
-          round3(b.position.y),
-          round3(b.position.z),
+          round3(clamp(b.position.x, -maxX, maxX)),
+          round3(clamp(b.position.y, halfDie, TRAY.ceilingY - halfDie)),
+          round3(clamp(b.position.z, -maxZ, maxZ)),
           round3(b.quaternion.x),
           round3(b.quaternion.y),
           round3(b.quaternion.z),
           round3(b.quaternion.w),
         ]);
       } else {
-        // Held die stays cleanly on its hold slot
         const pos = getHoldSlotPosition(i);
         const val = currentValues[i] || 1;
-        const quat = (previousFinalStates && previousFinalStates[i] && previousFinalStates[i].quat)
-          ? previousFinalStates[i].quat
-          : VALUE_TO_QUAT[val];
+        const quat =
+          previousFinalStates && previousFinalStates[i] && previousFinalStates[i].quat
+            ? previousFinalStates[i].quat
+            : VALUE_TO_QUAT[val];
         frame.push([
           round3(pos[0]),
           round3(pos[1]),
@@ -223,20 +230,29 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
     return frame;
   };
 
-  const dt = 1 / 60;
-  const maxSteps = 220; // ~3.6 seconds max
+  // Sub-stepped physics (1/120s) prevents fast dice from ever tunneling through walls
+  const subDt = 1 / 120;
+  const maxSteps = 220;
   const frames = [captureFrame()];
   let settledSteps = 0;
 
   for (let step = 1; step <= maxSteps; step++) {
-    world.step(dt);
+    world.step(subDt);
+    world.step(subDt);
 
-    // Record every 2nd step (30fps keyframes, interpolated smoothly at 60fps on client)
+    // Extra safety clamp inside walls during simulation
+    for (const idx of rollingIndices) {
+      const b = bodies[idx];
+      if (b.position.x < -maxX) { b.position.x = -maxX; b.velocity.x = Math.abs(b.velocity.x) * 0.5; }
+      if (b.position.x > maxX) { b.position.x = maxX; b.velocity.x = -Math.abs(b.velocity.x) * 0.5; }
+      if (b.position.z < -maxZ) { b.position.z = -maxZ; b.velocity.z = Math.abs(b.velocity.z) * 0.5; }
+      if (b.position.z > maxZ) { b.position.z = maxZ; b.velocity.z = -Math.abs(b.velocity.z) * 0.5; }
+    }
+
     if (step % 2 === 0) {
       frames.push(captureFrame());
     }
 
-    // Check if all rolling dice have settled
     let allStill = true;
     for (const idx of rollingIndices) {
       const b = bodies[idx];
@@ -257,7 +273,6 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
     }
   }
 
-  // Ensure dice are flat & extract exact top face values
   const values = currentValues.slice();
   const finalStates = [];
 
@@ -267,7 +282,11 @@ function simulateDiceRoll(currentValues, holdMask, previousFinalStates = null) {
       const val = readTopFace(b.quaternion);
       values[i] = val;
       finalStates.push({
-        pos: [round3(b.position.x), round3(Math.max(halfDie, b.position.y)), round3(b.position.z)],
+        pos: [
+          round3(clamp(b.position.x, -maxX, maxX)),
+          round3(Math.max(halfDie, b.position.y)),
+          round3(clamp(b.position.z, -maxZ, maxZ)),
+        ],
         quat: [round3(b.quaternion.x), round3(b.quaternion.y), round3(b.quaternion.z), round3(b.quaternion.w)],
         value: val,
       });

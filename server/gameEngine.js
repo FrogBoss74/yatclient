@@ -277,6 +277,27 @@ class RoomGame {
     return true;
   }
 
+  // Return everyone in the room to the lobby without disconnecting players or losing chat/voice
+  returnToLobby() {
+    this.status = 'lobby';
+    this.gameNumber = 1;
+    this.currentPlayerIndex = 0;
+    this.rollsUsed = 0;
+    this.dice = [0, 0, 0, 0, 0];
+    this.holdMask = [false, false, false, false, false];
+    this.finalStates = null;
+    this.lastRoll = null;
+    this.undoSnapshot = null;
+    this.lastGameWinners = [];
+    this.matchWinners = [];
+    for (const p of this.players) {
+      p.score = createEmptyScore();
+      p.bonusStreak = 0;
+      p.matchWins = 0;
+    }
+    return true;
+  }
+
   getCurrentPlayer() {
     return this.players[this.currentPlayerIndex] || null;
   }
@@ -443,6 +464,8 @@ class RoomGame {
       return {
         scored: {
           playerName: player.name,
+          scorerSocketId: player.socketId,
+          scorerIndex: this.currentPlayerIndex,
           rowIndex,
           points,
           multiplier: appliedMultiplier,
@@ -463,6 +486,8 @@ class RoomGame {
     return {
       scored: {
         playerName: player.name,
+        scorerSocketId: player.socketId,
+        scorerIndex: snapshot.playerIndex,
         rowIndex,
         points,
         multiplier: appliedMultiplier,

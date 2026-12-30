@@ -1,46 +1,19 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { createStyledPipTexture, DEFAULT_DICE_THEME } from './diceThemes';
 
-function createMiniPipTexture(value) {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, size, size);
-
-  const pips = {
-    1: [[0.5, 0.5]],
-    2: [[0.27, 0.27], [0.73, 0.73]],
-    3: [[0.27, 0.27], [0.5, 0.5], [0.73, 0.73]],
-    4: [[0.27, 0.27], [0.73, 0.27], [0.27, 0.73], [0.73, 0.73]],
-    5: [[0.27, 0.27], [0.73, 0.27], [0.5, 0.5], [0.27, 0.73], [0.73, 0.73]],
-    6: [[0.27, 0.23], [0.73, 0.23], [0.27, 0.5], [0.73, 0.5], [0.27, 0.77], [0.73, 0.77]],
-  };
-
-  const r = value === 1 ? 16 : 11;
-  ctx.fillStyle = value === 1 ? '#c62828' : '#181c20';
-
-  for (const [nx, ny] of pips[value]) {
-    ctx.beginPath();
-    ctx.arc(nx * size, ny * size, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-}
-
-export default function TitleDie3D({ size = 44 }) {
+export default function TitleDie3D({ size = 44, theme = DEFAULT_DICE_THEME }) {
   const mountRef = useRef(null);
   const boostRef = useRef(0);
+
+  const themeKey = JSON.stringify(theme);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
+    const activeTheme = theme || DEFAULT_DICE_THEME;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 20);
     camera.position.set(0, 0, 3.1);
@@ -52,23 +25,25 @@ export default function TitleDie3D({ size = 44 }) {
     renderer.outputEncoding = THREE.sRGBEncoding;
     container.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.75);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.78);
     scene.add(ambient);
 
-    const key = new THREE.DirectionalLight(0xfff5e0, 1.15);
+    const key = new THREE.DirectionalLight(0xfff5e0, 1.2);
     key.position.set(3, 4, 5);
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xffd27d, 0.45);
+    const rim = new THREE.DirectionalLight(0xffd27d, 0.5);
     rim.position.set(-3, -2, 2);
     scene.add(rim);
 
     const dieGroup = new THREE.Group();
     const bodyGeo = new RoundedBoxGeometry(1, 1, 1, 4, 0.16);
     const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0xfbf5e8,
-      roughness: 0.22,
-      metalness: 0.08,
+      color: new THREE.Color(activeTheme.bodyColor || '#fbf5e8'),
+      roughness: activeTheme.roughness ?? 0.22,
+      metalness: activeTheme.metalness ?? 0.08,
+      emissive: new THREE.Color(activeTheme.emissiveColor || '#000000'),
+      emissiveIntensity: activeTheme.emissiveIntensity ?? 0,
     });
     const body = new THREE.Mesh(bodyGeo, bodyMat);
     dieGroup.add(body);
@@ -86,7 +61,7 @@ export default function TitleDie3D({ size = 44 }) {
     const disposables = [bodyGeo, bodyMat, planeGeo];
 
     for (const f of faceDefs) {
-      const tex = createMiniPipTexture(f.val);
+      const tex = createStyledPipTexture(f.val, activeTheme, 128);
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
@@ -108,7 +83,6 @@ export default function TitleDie3D({ size = 44 }) {
       rafId = requestAnimationFrame(animate);
       const t = (now - startTime) * 0.001;
 
-      // Decay click spin boost smoothly
       if (boostRef.current > 0.001) {
         boostRef.current *= 0.94;
       } else {
@@ -134,7 +108,8 @@ export default function TitleDie3D({ size = 44 }) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [size]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size, themeKey]);
 
   return (
     <div

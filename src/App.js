@@ -3,6 +3,15 @@ import socket from './Socketio';
 import DiceTray3D from './DiceTray3D';
 import TitleDie3D from './TitleDie3D';
 import Leaderboard from './Leaderboard';
+import DiceStudioModal from './DiceStudioModal';
+import { loadSavedDiceTheme, saveDiceTheme } from './diceThemes';
+import {
+  CelebrationOverlay,
+  playDoubleBonusSound,
+  playTripleBonusSound,
+  playYatzeeSound,
+  playChatPopSound,
+} from './celebrations';
 import useVoiceChat from './useVoiceChat';
 import './style.css';
 
@@ -41,14 +50,43 @@ export default function App() {
   const [floatingReactions, setFloatingReactions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
+  const [diceTheme, setDiceTheme] = useState(() => loadSavedDiceTheme());
+  const [showDiceStudio, setShowDiceStudio] = useState(false);
+  const [celebration, setCelebration] = useState(null);
+  const [chatPopup, setChatPopup] = useState(null);
+  const [lastScoredCell, setLastScoredCell] = useState(null);
   const [scoreDrawerOpen, setScoreDrawerOpen] = useState(false);
   const [drawerProgress, setDrawerProgress] = useState(0); // 0 = closed (off-right), 1 = open (over board)
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
 
   const chatEndRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const celebrationTimerRef = useRef(null);
+  const chatPopupTimerRef = useRef(null);
+  const peekTimerRef = useRef(null);
+  const soundEnabledRef = useRef(true);
   const dragRef = useRef(null);
   const activeRoomRef = useRef(null); // { code, playerName } for auto-rejoin after screen lock / reconnect
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  const triggerCelebration = (type, icon, title, subtitle) => {
+    setCelebration({ id: Date.now(), type, icon, title, subtitle });
+    if (soundEnabledRef.current) {
+      if (type === 'yatzee') playYatzeeSound();
+      else if (type === 'triple') playTripleBonusSound();
+      else playDoubleBonusSound();
+    }
+    if (celebrationTimerRef.current) clearTimeout(celebrationTimerRef.current);
+    celebrationTimerRef.current = setTimeout(() => setCelebration(null), 2900);
+  };
+
+  const handleChangeDiceTheme = (nextTheme) => {
+    setDiceTheme(nextTheme);
+    saveDiceTheme(nextTheme);
+  };
 
   const openScoreDrawer = () => {
     setIsDraggingDrawer(false);
@@ -114,14 +152,46 @@ export default function App() {
     const onRoomState = (state) => {
       setRoomState(state);
     };
+    const onReturnedToLobby = ({ state }) => {
+      if (peekTimerRef.current) {
+        clearTimeout(peekTimerRef.current);
+        peekTimerRef.current = null;
+      }
+      closeScoreDrawer();
+      setRollPacket(null);
+      setRoomState(state);
+      showToast('Returned to lobby — all players are still connected!');
+    };
     const onRolled = ({ roll, state }) => {
+      if (peekTimerRef.current) {
+        clearTimeout(peekTimerRef.current);
+        peekTimerRef.current = null;
+      }
       setRoomState(state);
       setRollPacket(roll);
       closeScoreDrawer();
+
+      // Celebrate rolling a Yatzee (all 5 dice equal!) once the dice settle (~1.5s)
+      if (
+        roll &&
+        Array.isArray(roll.values) &&
+        roll.values.length === 5 &&
+        roll.values[0] > 0 &&
+        roll.values.every((v) => v === roll.values[0])
+      ) {
+        const roller = state.players[state.currentPlayerIndex]?.name || 'Player';
+        setTimeout(() => {
+          triggerCelebration(
+            'yatzee',
+            '🎉🎲🎉',
+            'YATZEE ROLL!!',
+            `${roller} rolled five ${roll.values[0]}s!`
+          );
+        }, 1450);
+      }
     };
     const onScored = ({ scored, state }) => {
       setRoomState(state);
-      closeScoreDrawer();
       if (scored) {
         const label = state.scoreLabels[scored.rowIndex] || 'category';
         const multTag =
@@ -133,6 +203,53 @@ export default function App() {
         showToast(
           `${scored.playerName} scored ${scored.points} on ${label}!${multTag}`
         );
+
+        // Highlight the newly scored cell on the scorecard
+        setLastScoredCell({
+          rowIndex: scored.rowIndex,
+          playerIndex: scored.scorerIndex,
+        });
+        setTimeout(() => setLastScoredCell(null), 3200);
+
+        // Exciting celebration & fanfare for Yatzee, Triple Bonus, or Double Bonus!
+        if (scored.rowIndex === 12 && scored.points > 0) {
+          triggerCelebration(
+            'yatzee',
+            '🏆🎉🏆',
+            'YATZEE!!',
+            `${scored.playerName} scored +${scored.points} pts!`
+          );
+        } else if (scored.multiplier === 3) {
+          triggerCelebration(
+            'triple',
+            '🔥🔥🔥',
+            '3× TRIPLE BONUS!!',
+            `${scored.playerName} scored +${scored.points} on ${label}!`
+          );
+        } else if (scored.multiplier === 2) {
+          triggerCelebration(
+            'double',
+            '✨✨',
+            '2× DOUBLE BONUS!',
+            `${scored.playerName} scored +${scored.points} on ${label}!`
+          );
+        }
+
+        // If the OTHER player scored, temporarily slide the Scorecard open so you see their score!
+        const scoredByOther =
+          scored.scorerSocketId && scored.scorerSocketId !== socket.id;
+        if (scoredByOther && window.innerWidth <= 920) {
+          openScoreDrawer();
+          if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+          peekTimerRef.current = setTimeout(() => {
+            closeScoreDrawer();
+            peekTimerRef.current = null;
+          }, 2800);
+        } else {
+          closeScoreDrawer();
+        }
+      } else {
+        closeScoreDrawer();
       }
     };
     const onUndone = ({ undoneBy, state }) => {
@@ -144,6 +261,18 @@ export default function App() {
         if (!prev) return prev;
         return { ...prev, chat: [...(prev.chat || []), msg] };
       });
+      // Show a pop-up banner for incoming chat messages
+      setChatPopup(msg);
+      if (chatPopupTimerRef.current) clearTimeout(chatPopupTimerRef.current);
+      chatPopupTimerRef.current = setTimeout(() => setChatPopup(null), 4200);
+      const myName = activeRoomRef.current?.playerName || '';
+      if (
+        soundEnabledRef.current &&
+        msg.sender &&
+        msg.sender.toLowerCase() !== myName.toLowerCase()
+      ) {
+        playChatPopSound();
+      }
     };
     const onEmojiReaction = (reaction) => {
       const enriched = {
@@ -162,6 +291,7 @@ export default function App() {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:state', onRoomState);
+    socket.on('room:returnedToLobby', onReturnedToLobby);
     socket.on('game:rolled', onRolled);
     socket.on('game:scored', onScored);
     socket.on('game:undone', onUndone);
@@ -180,6 +310,7 @@ export default function App() {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:state', onRoomState);
+      socket.off('room:returnedToLobby', onReturnedToLobby);
       socket.off('game:rolled', onRolled);
       socket.off('game:scored', onScored);
       socket.off('game:undone', onUndone);
@@ -291,6 +422,13 @@ export default function App() {
   const handleNextMatchGame = () => {
     setErrorMsg('');
     socket.emit('room:nextMatchGame', {}, (res) => {
+      if (res && !res.ok) setErrorMsg(res.error);
+    });
+  };
+
+  const handleReturnToLobby = () => {
+    setErrorMsg('');
+    socket.emit('room:returnToLobby', {}, (res) => {
       if (res && !res.ok) setErrorMsg(res.error);
     });
   };
@@ -429,7 +567,7 @@ export default function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <TitleDie3D size={44} />
+          <TitleDie3D size={44} theme={diceTheme} />
           <h1>Yatzee 3D</h1>
           {roomState && (
             <span className="room-pill">Room {roomState.code}</span>
@@ -437,6 +575,15 @@ export default function App() {
         </div>
 
         <div className="top-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => setShowDiceStudio(true)}
+            title="Design custom 3D dice colors and effects"
+          >
+            🎨 Dice
+          </button>
+
           <button
             type="button"
             className="btn-ghost"
@@ -494,6 +641,16 @@ export default function App() {
               >
                 {copiedLink ? '✓ Link Copied!' : '📋 Invite'}
               </button>
+              {isHost && roomState.status !== 'lobby' && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleReturnToLobby}
+                  title="Return everyone to the lobby without disconnecting players"
+                >
+                  🏠 Lobby
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-ghost"
@@ -833,15 +990,24 @@ export default function App() {
                       )}
                     </span>
                     {isHost && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={handleStartGame}
-                      >
-                        {roomState.matchType === 'bo3'
-                          ? 'New Best of 3'
-                          : 'Play Again'}
-                      </button>
+                      <div className="turn-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={handleReturnToLobby}
+                        >
+                          🏠 Lobby
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={handleStartGame}
+                        >
+                          {roomState.matchType === 'bo3'
+                            ? 'New Best of 3'
+                            : 'Play Again'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -920,6 +1086,7 @@ export default function App() {
                   finalStates={roomState.finalStates}
                   canHold={canHoldNow}
                   soundEnabled={soundEnabled}
+                  diceTheme={diceTheme}
                   onToggleHold={handleToggleHold}
                   onAnimationStateChange={setIsAnimating}
                 />
@@ -1144,11 +1311,17 @@ export default function App() {
                                 pIdx === roomState.currentPlayerIndex &&
                                 clickable &&
                                 cellVal === '';
+                              const isJustScored = Boolean(
+                                lastScoredCell &&
+                                  lastScoredCell.rowIndex === rIdx &&
+                                  lastScoredCell.playerIndex === pIdx
+                              );
                               return (
                                 <td
                                   key={p.id}
-                                  className={`val-cell ${isActivePlayerCell ? 'val-preview' : ''
-                                    }`}
+                                  className={`val-cell ${
+                                    isActivePlayerCell ? 'val-preview' : ''
+                                  } ${isJustScored ? 'cell-just-scored' : ''}`}
                                   onClick={
                                     isActivePlayerCell
                                       ? () => handleSelectScore(rIdx)
@@ -1169,6 +1342,34 @@ export default function App() {
             </aside>
           </div>
         </main>
+      )}
+
+      {/* CHAT POP-UP NOTIFICATION BANNER */}
+      {chatPopup && (
+        <div
+          className="chat-popup-banner"
+          role="status"
+          onClick={() => setChatPopup(null)}
+        >
+          <span className="chat-popup-icon">💬</span>
+          <div className="chat-popup-body">
+            <strong>{chatPopup.sender}</strong>
+            <span>{chatPopup.text}</span>
+          </div>
+          <span className="chat-popup-close">✕</span>
+        </div>
+      )}
+
+      {/* CELEBRATION OVERLAY (Double Bonus, Triple Bonus, Yatzee!) */}
+      <CelebrationOverlay celebration={celebration} />
+
+      {/* DICE ART STUDIO MODAL */}
+      {showDiceStudio && (
+        <DiceStudioModal
+          theme={diceTheme}
+          onChangeTheme={handleChangeDiceTheme}
+          onClose={() => setShowDiceStudio(false)}
+        />
       )}
 
       {/* TOP SCORERS MODAL */}

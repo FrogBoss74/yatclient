@@ -195,6 +195,19 @@ io.on('connection', (socket) => {
     broadcastState(room);
   });
 
+  socket.on('room:returnToLobby', (_payload, ack) => {
+    const code = socketToRoom.get(socket.id);
+    const room = rooms.get(code);
+    if (!room) return;
+    if (room.hostSocketId !== socket.id) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Only the host can return to the lobby.' });
+      return;
+    }
+    room.returnToLobby();
+    if (typeof ack === 'function') ack({ ok: true });
+    io.to(room.code).emit('room:returnedToLobby', { state: room.getPublicState() });
+  });
+
   socket.on('game:roll', (_payload, ack) => {
     const code = socketToRoom.get(socket.id);
     const room = rooms.get(code);
