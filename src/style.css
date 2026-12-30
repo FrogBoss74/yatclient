@@ -1283,17 +1283,17 @@ select:focus {
     display: block;
   }
 
-  /* Scorecard slides OVER the 3D game from the right, tracking your thumb 1:1 */
+  /* Scorecard slides OVER the 3D game from the right, full-height above the tab bar so Ones is never covered */
   .game-layout .score-col {
     position: fixed;
-    top: 64px;
+    top: 0;
     right: 0;
     bottom: 0;
-    width: min(94vw, 440px);
-    z-index: 80;
+    width: min(95vw, 440px);
+    z-index: 95;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    padding: 6px 10px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 10px calc(24px + env(safe-area-inset-bottom, 0px));
     transform: translate3d(var(--drawer-offset, 100%), 0, 0);
     transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
     will-change: transform;

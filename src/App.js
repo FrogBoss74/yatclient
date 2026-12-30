@@ -195,11 +195,13 @@ export default function App() {
       if (scored) {
         const label = state.scoreLabels[scored.rowIndex] || 'category';
         const multTag =
-          scored.multiplier === 3
-            ? ' 🔥 (3x TRIPLE BONUS!)'
-            : scored.multiplier === 2
-              ? ' ✨ (2x Double Bonus!)'
-              : '';
+          scored.multiplier >= 4
+            ? ` 🔥 (${scored.multiplier}x MULTI-STREAK!)`
+            : scored.multiplier === 3
+              ? ' 🔥 (3x TRIPLE BONUS!)'
+              : scored.multiplier === 2
+                ? ' ✨ (2x Double Bonus!)'
+                : '';
         showToast(
           `${scored.playerName} scored ${scored.points} on ${label}!${multTag}`
         );
@@ -219,11 +221,13 @@ export default function App() {
             'YATZEE!!',
             `${scored.playerName} scored +${scored.points} pts!`
           );
-        } else if (scored.multiplier === 3) {
+        } else if (scored.multiplier >= 3) {
           triggerCelebration(
             'triple',
             '🔥🔥🔥',
-            '3× TRIPLE BONUS!!',
+            scored.multiplier === 3
+              ? '3× TRIPLE BONUS!!'
+              : `${scored.multiplier}× MULTI-STREAK!!`,
             `${scored.playerName} scored +${scored.points} on ${label}!`
           );
         } else if (scored.multiplier === 2) {
@@ -713,6 +717,9 @@ export default function App() {
                       <option value="Triple Bonus">
                         Triple Bonus (2x on 1st roll, 3x on next streak!)
                       </option>
+                      <option value="Multi-Streak">
+                        Multi-Streak (2x → 3x → 4x → 5x... each streak +1!)
+                      </option>
                     </select>
                   </div>
                   <div className="field">
@@ -827,6 +834,9 @@ export default function App() {
                   </option>
                   <option value="Triple Bonus">
                     Triple Bonus (2x on 1st roll, 3x on next streak!)
+                  </option>
+                  <option value="Multi-Streak">
+                    Multi-Streak (2x → 3x → 4x → 5x... each streak +1!)
                   </option>
                 </select>
               ) : (
@@ -1028,12 +1038,15 @@ export default function App() {
                       )}
                       {roomState.tripleBonusReady && (
                         <span className="triple-badge">
-                          🔥 3x Triple Bonus Ready!
+                          🔥 {roomState.nextStreakMultiplier || 3}x Bonus Ready!
                         </span>
                       )}
                       {roomState.tripleBonusActive && !isAnimating && (
                         <span className="triple-badge">
-                          🔥 3x TRIPLE BONUS!
+                          🔥 {roomState.bonusMultiplier}x{' '}
+                          {roomState.bonusMultiplier === 3
+                            ? 'TRIPLE BONUS!'
+                            : 'STREAK BONUS!'}
                         </span>
                       )}
                       {roomState.doubleBonusActive && !isAnimating && (
@@ -1253,9 +1266,16 @@ export default function App() {
                               {p.bonusStreak >= 1 && (
                                 <span
                                   className="voice-mini"
-                                  title="Next 1st-roll combo is 3x Triple Bonus!"
+                                  title={`Next 1st-roll combo is ${
+                                    roomState.gameType === 'Multi-Streak'
+                                      ? 2 + p.bonusStreak
+                                      : 3
+                                  }x bonus!`}
                                 >
                                   🔥
+                                  {roomState.gameType === 'Multi-Streak'
+                                    ? `${2 + p.bonusStreak}x`
+                                    : ''}
                                 </span>
                               )}
                               {onVoice && (

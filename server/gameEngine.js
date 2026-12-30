@@ -25,6 +25,7 @@ const GAMETYPE = {
   simple: 'Simple',
   doublebonus: 'Double Bonus',
   triplebonus: 'Triple Bonus',
+  multistreak: 'Multi-Streak',
 };
 
 const MATCHTYPE = {
@@ -36,6 +37,7 @@ function normalizeGameType(gt) {
   if (gt === GAMETYPE.simple || gt === 'Classic') return GAMETYPE.simple;
   if (gt === GAMETYPE.doublebonus || gt === 'Doublebonus') return GAMETYPE.doublebonus;
   if (gt === GAMETYPE.triplebonus) return GAMETYPE.triplebonus;
+  if (gt === GAMETYPE.multistreak) return GAMETYPE.multistreak;
   return GAMETYPE.doublebonus;
 }
 
@@ -311,9 +313,13 @@ class RoomGame {
     if (this.rollsUsed !== 1) return 1;
     if (this.gameType === GAMETYPE.simple) return 1;
     if (this.gameType === GAMETYPE.doublebonus) return 2;
+    const curr = this.getCurrentPlayer();
+    const streak = curr ? curr.bonusStreak : 0;
     if (this.gameType === GAMETYPE.triplebonus) {
-      const curr = this.getCurrentPlayer();
-      return curr && curr.bonusStreak >= 1 ? 3 : 2;
+      return streak >= 1 ? 3 : 2;
+    }
+    if (this.gameType === GAMETYPE.multistreak) {
+      return 2 + streak; // 2x, 3x, 4x, 5x, ...
     }
     return 1;
   }
@@ -396,15 +402,19 @@ class RoomGame {
     player.score.values[rowIndex] = points;
     player.score.canBePlayed[rowIndex] = false;
 
-    // Update bonus streak (only Triple Bonus mode escalates to 3x on next turn!)
+    // Update bonus streak:
+    // - Triple Bonus caps escalation at 3x (streak=1)
+    // - Multi-Streak increments +1 on every consecutive 1st-roll combo (2x -> 3x -> 4x -> 5x...)
     const earnedMultipliedBonus =
       this.gameType !== GAMETYPE.simple &&
       this.rollsUsed === 1 &&
       BONUS_ELIGIBLE_ROWS.has(rowIndex) &&
       points > 0;
 
-    if (this.gameType === GAMETYPE.triplebonus && earnedMultipliedBonus) {
-      player.bonusStreak = Math.min(player.bonusStreak + 1, 2);
+    if (this.gameType === GAMETYPE.multistreak && earnedMultipliedBonus) {
+      player.bonusStreak += 1;
+    } else if (this.gameType === GAMETYPE.triplebonus && earnedMultipliedBonus) {
+      player.bonusStreak = Math.min(player.bonusStreak + 1, 1);
     } else {
       player.bonusStreak = 0;
     }
@@ -568,9 +578,15 @@ class RoomGame {
         !this.holdMask.every(Boolean),
       bonusMultiplier,
       doubleBonusActive: bonusMultiplier === 2,
-      tripleBonusActive: bonusMultiplier === 3,
+      tripleBonusActive: bonusMultiplier >= 3,
+      nextStreakMultiplier:
+        this.gameType === GAMETYPE.multistreak && currentPlayer && currentPlayer.bonusStreak >= 1
+          ? 2 + currentPlayer.bonusStreak
+          : this.gameType === GAMETYPE.triplebonus && currentPlayer && currentPlayer.bonusStreak >= 1
+            ? 3
+            : 1,
       tripleBonusReady: Boolean(
-        this.gameType === GAMETYPE.triplebonus &&
+        (this.gameType === GAMETYPE.triplebonus || this.gameType === GAMETYPE.multistreak) &&
           this.rollsUsed === 0 &&
           currentPlayer &&
           currentPlayer.bonusStreak >= 1
