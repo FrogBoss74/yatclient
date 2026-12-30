@@ -351,14 +351,24 @@ export default function DiceTray3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b141c);
 
-    // Camera — auto-fits tray width on narrow portrait mobile screens
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    // Camera — fills viewport edge-to-edge on both desktop and portrait mobile phones
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     function updateCameraForAspect(w, h) {
       const aspect = w / Math.max(h, 1);
       camera.aspect = aspect;
-      const zoomOut = aspect < 1.5 ? 1.5 / Math.max(aspect, 0.85) : 1;
-      camera.position.set(0, 11.4 * zoomOut, 9.0 * zoomOut);
-      camera.lookAt(0, 0, 0.65);
+      if (aspect < 1.15) {
+        // Portrait / square mobile phone: steeper overhead angle so the ~10.2x9.5 tray fills the full width
+        camera.fov = 46;
+        const distScale = 1.05 / Math.max(aspect, 0.72);
+        camera.position.set(0, 13.0 * distScale, 4.0 * distScale);
+        camera.lookAt(0, 0, 0.75);
+      } else {
+        // Desktop / landscape
+        camera.fov = 40;
+        const zoomOut = aspect < 1.45 ? 1.45 / aspect : 1;
+        camera.position.set(0, 11.4 * zoomOut, 9.0 * zoomOut);
+        camera.lookAt(0, 0, 0.65);
+      }
       camera.updateProjectionMatrix();
     }
     updateCameraForAspect(width, height);

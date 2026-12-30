@@ -39,9 +39,11 @@ export default function App() {
   const [floatingReactions, setFloatingReactions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
+  const [mobileTab, setMobileTab] = useState('board'); // 'board' | 'score'
 
   const chatEndRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const touchSwipeRef = useRef(null);
 
   const {
     inVoice,
@@ -73,9 +75,12 @@ export default function App() {
     const onRolled = ({ roll, state }) => {
       setRoomState(state);
       setRollPacket(roll);
+      // Automatically show the 3D board when anyone rolls so you never miss the roll!
+      setMobileTab('board');
     };
     const onScored = ({ scored, state }) => {
       setRoomState(state);
+      setMobileTab('board');
       if (scored) {
         const label = state.scoreLabels[scored.rowIndex] || 'category';
         const multTag =
@@ -275,6 +280,26 @@ export default function App() {
 
   const handleQuickReact = (emoji) => {
     socket.emit('emoji:react', { emoji });
+  };
+
+  const handleMobileTouchStart = (e) => {
+    if (e.touches.length !== 1) return;
+    touchSwipeRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleMobileTouchEnd = (e) => {
+    if (!touchSwipeRef.current || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchSwipeRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchSwipeRef.current.y;
+    touchSwipeRef.current = null;
+    // Horizontal swipe (> 65px and mostly horizontal) toggles Board <-> Scorecard
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+      if (dx < 0) setMobileTab('score');
+      else setMobileTab('board');
+    }
   };
 
   const isHost = Boolean(roomState && roomState.hostSocketId === mySocketId);
@@ -562,7 +587,36 @@ export default function App() {
 
       {/* ACTIVE GAME & FINISHED SCREEN */}
       {roomState && roomState.status !== 'lobby' && (
-        <main className="game-layout">
+        <main
+          className={`game-layout mobile-view-${mobileTab}`}
+          onTouchStart={handleMobileTouchStart}
+          onTouchEnd={handleMobileTouchEnd}
+        >
+          {/* Mobile Board / Scorecard Page Toggle */}
+          <div className="mobile-tab-bar" role="tablist" aria-label="Game view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'board'}
+              className={`mobile-tab-btn ${mobileTab === 'board' ? 'active' : ''}`}
+              onClick={() => setMobileTab('board')}
+            >
+              🎲 Dice Board
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'score'}
+              className={`mobile-tab-btn ${mobileTab === 'score' ? 'active' : ''}`}
+              onClick={() => setMobileTab('score')}
+            >
+              📋 Scorecard
+              {isMyTurn && !isAnimating && roomState.rollsUsed > 0 && (
+                <span className="mobile-tab-badge">Pick!</span>
+              )}
+            </button>
+          </div>
+
           <section className="stage-col">
             <div className="turn-bar">
               {roomState.status === 'finished' ? (
@@ -629,6 +683,15 @@ export default function App() {
                         ? '🎲 Roll Dice'
                         : `🎲 Roll Again (${rollsLeft} left)`}
                     </button>
+                    {isMyTurn && !isAnimating && roomState.rollsUsed > 0 && (
+                      <button
+                        type="button"
+                        className="btn-secondary mobile-pick-score"
+                        onClick={() => setMobileTab('score')}
+                      >
+                        📋 Pick Score →
+                      </button>
+                    )}
                   </div>
                 </>
               )}

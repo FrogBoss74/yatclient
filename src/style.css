@@ -1129,3 +1129,85 @@ select:focus {
     max-height: 110px;
   }
 }
+
+
+/* Mobile Board / Scorecard Page Toggle */
+.mobile-tab-bar,
+.mobile-pick-score {
+  display: none;
+}
+
+@media (max-width: 920px) {
+  .mobile-tab-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 5px;
+    background: rgba(15, 27, 38, 0.92);
+    border: 1px solid rgba(212, 168, 83, 0.3);
+    border-radius: 13px;
+    position: sticky;
+    top: 4px;
+    z-index: 60;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+
+  .mobile-tab-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: transparent;
+    color: #9cb0c4;
+    font-size: 0.95rem;
+    font-weight: 700;
+  }
+
+  .mobile-tab-btn.active {
+    background: linear-gradient(135deg, #27995d 0%, #196b40 100%);
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(25, 107, 64, 0.45);
+  }
+
+  .mobile-tab-badge {
+    font-size: 0.72rem;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #f6d38b;
+    color: #1a202c;
+    font-weight: 800;
+  }
+
+  .mobile-pick-score {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 0 12px;
+    font-size: 0.88rem;
+  }
+
+  /* Toggle between Board page and Scorecard page */
+  .game-layout.mobile-view-board .score-col {
+    display: none;
+  }
+
+  .game-layout.mobile-view-score .stage-col {
+    display: none;
+  }
+
+  /* Make the 3D dice tray big & tall on phones */
+  .dice-tray-canvas {
+    height: 50vh;
+    min-height: 360px;
+    max-height: 500px;
+  }
+
+  /* Turn bar sits cleanly below the sticky tab toggle */
+  .turn-bar {
+    position: static;
+  }
+}
