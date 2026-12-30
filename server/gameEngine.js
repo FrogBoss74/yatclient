@@ -1,6 +1,6 @@
 // Authoritative Yahtzee game state and scoring engine.
-// Supports Classic and Doublebonus (with 3x Triple Bonus on consecutive 1st-roll combos)
-// plus Undo Score before the next player rolls.
+// Supports 3 distinct modes: Simple, Double Bonus, Triple Bonus
+// plus Single Game or Best of 3 match format, and Undo Score before the next roll.
 
 const { simulateDiceRoll, getHoldSlotPosition, VALUE_TO_QUAT } = require('./dicePhysics');
 
@@ -22,13 +22,30 @@ const SCORE_LABELS = [
 ];
 
 const GAMETYPE = {
-  classic: 'Classic',
-  doublebonus: 'Doublebonus',
+  simple: 'Simple',
+  doublebonus: 'Double Bonus',
+  triplebonus: 'Triple Bonus',
 };
+
+const MATCHTYPE = {
+  single: 'single',
+  bo3: 'bo3',
+};
+
+function normalizeGameType(gt) {
+  if (gt === GAMETYPE.simple || gt === 'Classic') return GAMETYPE.simple;
+  if (gt === GAMETYPE.doublebonus || gt === 'Doublebonus') return GAMETYPE.doublebonus;
+  if (gt === GAMETYPE.triplebonus) return GAMETYPE.triplebonus;
+  return GAMETYPE.doublebonus;
+}
+
+function normalizeMatchType(mt) {
+  return mt === MATCHTYPE.bo3 ? MATCHTYPE.bo3 : MATCHTYPE.single;
+}
 
 function createEmptyScore() {
   return {
-    values: Array(15).fill(null), // null = unplayed, number = played
+    values: Array(15).fill(null),
     canBePlayed: [
       true, true, true, true, true, true,       // 0..5 ones..sixes
       false,                                     // 6 bonus
@@ -45,11 +62,6 @@ function cloneScore(scoreObj) {
   };
 }
 
-/**
- * Compute score preview for all 15 rows.
- * @param {number[]} dice
- * @param {number} bonusMultiplier - 1 (normal), 2 (Doublebonus), or 3 (Triplebonus)
- */
 function computeScorePreview(dice, bonusMultiplier = 1) {
   if (!dice || dice.every((d) => d === 0)) {
     return Array(15).fill('');
@@ -127,14 +139,22 @@ function roundsLeft(scoreObj) {
 }
 
 class RoomGame {
-  constructor(code, hostSocketId, hostName, gameType = GAMETYPE.doublebonus) {
+  constructor(
+    code,
+    hostSocketId,
+    hostName,
+    gameType = GAMETYPE.doublebonus,
+    matchType = MATCHTYPE.single
+  ) {
     this.code = code;
     this.hostSocketId = hostSocketId;
-    this.gameType = gameType;
-    this.status = 'lobby'; // 'lobby' | 'playing' | 'finished'
+    this.gameType = normalizeGameType(gameType);
+    this.matchType = normalizeMatchType(matchType);
+    this.status = 'lobby'; // 'lobby' | 'playing' | 'round_over' | 'finished'
+    this.gameNumber = 1;
     this.players = [];
     this.currentPlayerIndex = 0;
-    this.rollsUsed = 0; // 0, 1, 2, 3
+    this.rollsUsed = 0;
     this.maxRolls = 3;
     this.dice = [0, 0, 0, 0, 0];
     this.holdMask = [false, false, false, false, false];
@@ -142,6 +162,8 @@ class RoomGame {
     this.lastRoll = null;
     this.rollCounter = 0;
     this.undoSnapshot = null;
+    this.lastGameWinners = [];
+    this.matchWinners = [];
     this.chat = [];
 
     this.addPlayer(hostSocketId, hostName);
@@ -165,19 +187,16 @@ class RoomGame {
       return existing;
     }
 
-    if (this.status !== 'lobby') {
-      return null;
-    }
-    if (this.players.length >= 6) {
-      return null;
-    }
+    if (this.status !== 'lobby') return null;
+    if (this.players.length >= 6) return null;
 
     const player = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       socketId,
       name,
       connected: true,
-      bonusStreak: 0, // 0 = next 1st-roll combo is 2x; >=1 = next 1st-roll combo is 3x!
+      bonusStreak: 0,
+      matchWins: 0,
       score: createEmptyScore(),
     };
     this.players.push(player);
@@ -203,14 +222,18 @@ class RoomGame {
   }
 
   setGameType(gameType) {
-    if (gameType === GAMETYPE.classic || gameType === GAMETYPE.doublebonus) {
-      this.gameType = gameType;
-    }
+    this.gameType = normalizeGameType(gameType);
   }
 
+  setMatchType(matchType) {
+    this.matchType = normalizeMatchType(matchType);
+  }
+
+  // Starts a brand-new match (resets series wins and starts Game 1)
   startGame() {
     if (this.players.length < 1) return false;
     this.status = 'playing';
+    this.gameNumber = 1;
     this.currentPlayerIndex = 0;
     this.rollsUsed = 0;
     this.dice = [0, 0, 0, 0, 0];
@@ -218,6 +241,30 @@ class RoomGame {
     this.finalStates = null;
     this.lastRoll = null;
     this.undoSnapshot = null;
+    this.lastGameWinners = [];
+    this.matchWinners = [];
+    for (const p of this.players) {
+      p.score = createEmptyScore();
+      p.bonusStreak = 0;
+      p.matchWins = 0;
+    }
+    return true;
+  }
+
+  // Starts the next game in a Best-of-3 match (preserves matchWins)
+  startNextMatchGame() {
+    if (this.status !== 'round_over') return false;
+    this.status = 'playing';
+    this.gameNumber += 1;
+    // Rotate starting player each game for fairness
+    this.currentPlayerIndex = (this.gameNumber - 1) % this.players.length;
+    this.rollsUsed = 0;
+    this.dice = [0, 0, 0, 0, 0];
+    this.holdMask = [false, false, false, false, false];
+    this.finalStates = null;
+    this.lastRoll = null;
+    this.undoSnapshot = null;
+    this.lastGameWinners = [];
     for (const p of this.players) {
       p.score = createEmptyScore();
       p.bonusStreak = 0;
@@ -235,12 +282,14 @@ class RoomGame {
   }
 
   getActiveBonusMultiplier() {
-    if (this.gameType !== GAMETYPE.doublebonus || this.rollsUsed !== 1) {
-      return 1;
+    if (this.rollsUsed !== 1) return 1;
+    if (this.gameType === GAMETYPE.simple) return 1;
+    if (this.gameType === GAMETYPE.doublebonus) return 2;
+    if (this.gameType === GAMETYPE.triplebonus) {
+      const curr = this.getCurrentPlayer();
+      return curr && curr.bonusStreak >= 1 ? 3 : 2;
     }
-    const curr = this.getCurrentPlayer();
-    if (!curr) return 1;
-    return curr.bonusStreak >= 1 ? 3 : 2;
+    return 1;
   }
 
   rollDice(socketId) {
@@ -321,15 +370,14 @@ class RoomGame {
     player.score.values[rowIndex] = points;
     player.score.canBePlayed[rowIndex] = false;
 
-    // Update Double -> Triple Bonus streak
+    // Update bonus streak (only Triple Bonus mode escalates to 3x on next turn!)
     const earnedMultipliedBonus =
-      this.gameType === GAMETYPE.doublebonus &&
+      this.gameType !== GAMETYPE.simple &&
       this.rollsUsed === 1 &&
       BONUS_ELIGIBLE_ROWS.has(rowIndex) &&
       points > 0;
 
-    if (earnedMultipliedBonus) {
-      // 1st double bonus sets streak=1 -> next turn's 1st-roll combo triples (3x)!
+    if (this.gameType === GAMETYPE.triplebonus && earnedMultipliedBonus) {
       player.bonusStreak = Math.min(player.bonusStreak + 1, 2);
     } else {
       player.bonusStreak = 0;
@@ -337,13 +385,56 @@ class RoomGame {
 
     const appliedMultiplier = earnedMultipliedBonus ? bonusMultiplier : 1;
 
-    // Check end of game
+    // Check end of current game
     const allFinished = this.players.every((p) => roundsLeft(p.score) === 0);
     if (allFinished) {
-      this.status = 'finished';
+      // Determine winner(s) of this game
+      let best = -1;
+      let gameWinners = [];
+      for (const p of this.players) {
+        const total = getFinalScoreDisplay(p.score)[TOTAL_ROW];
+        if (total > best) {
+          best = total;
+          gameWinners = [p];
+        } else if (total === best) {
+          gameWinners.push(p);
+        }
+      }
+
+      for (const w of gameWinners) {
+        w.matchWins += 1;
+      }
+      this.lastGameWinners = gameWinners.map((w) => w.name);
       this.rollsUsed = 0;
       this.holdMask = [false, false, false, false, false];
       this.undoSnapshot = null;
+
+      if (this.matchType === MATCHTYPE.bo3) {
+        const winsNeeded = 2;
+        const reachedTwo = this.players.filter((p) => p.matchWins >= winsNeeded);
+        if (reachedTwo.length > 0 || this.gameNumber >= 3) {
+          // Match is complete!
+          let bestWins = -1;
+          let mWinners = [];
+          for (const p of this.players) {
+            if (p.matchWins > bestWins) {
+              bestWins = p.matchWins;
+              mWinners = [p.name];
+            } else if (p.matchWins === bestWins) {
+              mWinners.push(p.name);
+            }
+          }
+          this.matchWinners = mWinners;
+          this.status = 'finished';
+        } else {
+          // More games to play in Best of 3!
+          this.status = 'round_over';
+        }
+      } else {
+        this.matchWinners = this.lastGameWinners.slice();
+        this.status = 'finished';
+      }
+
       return {
         scored: {
           playerName: player.name,
@@ -351,6 +442,7 @@ class RoomGame {
           points,
           multiplier: appliedMultiplier,
           gameOver: true,
+          matchOver: this.status === 'finished',
         },
       };
     }
@@ -370,6 +462,7 @@ class RoomGame {
         points,
         multiplier: appliedMultiplier,
         gameOver: false,
+        matchOver: false,
       },
     };
   }
@@ -428,25 +521,13 @@ class RoomGame {
         )
       : Array(15).fill(false);
 
-    let winners = [];
-    if (this.status === 'finished') {
-      let best = -1;
-      for (const p of this.players) {
-        const total = getFinalScoreDisplay(p.score)[TOTAL_ROW];
-        if (total > best) {
-          best = total;
-          winners = [p.name];
-        } else if (total === best) {
-          winners.push(p.name);
-        }
-      }
-    }
-
     return {
       code: this.code,
       hostSocketId: this.hostSocketId,
       gameType: this.gameType,
-      status: this.status,
+      matchType: this.matchType,
+      gameNumber: this.gameNumber,
+      status: this.status, // 'lobby' | 'playing' | 'round_over' | 'finished'
       currentPlayerIndex: this.currentPlayerIndex,
       currentPlayerSocketId: currentPlayer ? currentPlayer.socketId : null,
       rollsUsed: this.rollsUsed,
@@ -455,11 +536,11 @@ class RoomGame {
         this.status === 'playing' &&
         this.rollsUsed < this.maxRolls &&
         !this.holdMask.every(Boolean),
-      bonusMultiplier, // 1, 2, or 3
+      bonusMultiplier,
       doubleBonusActive: bonusMultiplier === 2,
       tripleBonusActive: bonusMultiplier === 3,
       tripleBonusReady: Boolean(
-        this.gameType === GAMETYPE.doublebonus &&
+        this.gameType === GAMETYPE.triplebonus &&
           this.rollsUsed === 0 &&
           currentPlayer &&
           currentPlayer.bonusStreak >= 1
@@ -474,13 +555,16 @@ class RoomGame {
       scorePreview: preview,
       enableClick,
       scoreLabels: SCORE_LABELS,
-      winners,
+      winners: this.matchWinners.length > 0 ? this.matchWinners : this.lastGameWinners,
+      lastGameWinners: this.lastGameWinners,
+      matchWinners: this.matchWinners,
       players: this.players.map((p) => ({
         id: p.id,
         socketId: p.socketId,
         name: p.name,
         connected: p.connected,
         bonusStreak: p.bonusStreak,
+        matchWins: p.matchWins,
         scores: getFinalScoreDisplay(p.score),
         canBePlayed: p.score.canBePlayed.slice(),
       })),
@@ -491,6 +575,7 @@ class RoomGame {
 
 module.exports = {
   GAMETYPE,
+  MATCHTYPE,
   SCORE_LABELS,
   RoomGame,
   getHoldSlotPosition,

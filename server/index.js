@@ -4,7 +4,7 @@ const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const { Server } = require('socket.io');
-const { RoomGame, GAMETYPE } = require('./gameEngine');
+const { RoomGame, GAMETYPE, MATCHTYPE } = require('./gameEngine');
 const { loadLeaderboard, recordGameScores } = require('./leaderboard');
 
 const PORT = process.env.PORT || 8000;
@@ -105,13 +105,14 @@ io.on('connection', (socket) => {
   // Send current top scorers leaderboard on connect
   socket.emit('leaderboard:update', { entries: loadLeaderboard() });
 
-  socket.on('room:create', ({ playerName, gameType }, ack) => {
+  socket.on('room:create', ({ playerName, gameType, matchType }, ack) => {
     const code = generateRoomCode();
     const room = new RoomGame(
       code,
       socket.id,
       playerName || 'Herve',
-      gameType || GAMETYPE.doublebonus
+      gameType || GAMETYPE.doublebonus,
+      matchType || MATCHTYPE.single
     );
     rooms.set(code, room);
     socketToRoom.set(socket.id, code);
@@ -160,6 +161,14 @@ io.on('connection', (socket) => {
     broadcastState(room);
   });
 
+  socket.on('room:setMatchType', ({ matchType }) => {
+    const code = socketToRoom.get(socket.id);
+    const room = rooms.get(code);
+    if (!room || room.hostSocketId !== socket.id || room.status !== 'lobby') return;
+    room.setMatchType(matchType);
+    broadcastState(room);
+  });
+
   socket.on('room:start', (_payload, ack) => {
     const code = socketToRoom.get(socket.id);
     const room = rooms.get(code);
@@ -169,6 +178,19 @@ io.on('connection', (socket) => {
       return;
     }
     room.startGame();
+    if (typeof ack === 'function') ack({ ok: true });
+    broadcastState(room);
+  });
+
+  socket.on('room:nextMatchGame', (_payload, ack) => {
+    const code = socketToRoom.get(socket.id);
+    const room = rooms.get(code);
+    if (!room) return;
+    if (room.hostSocketId !== socket.id) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Only the host can start the next game.' });
+      return;
+    }
+    room.startNextMatchGame();
     if (typeof ack === 'function') ack({ ok: true });
     broadcastState(room);
   });

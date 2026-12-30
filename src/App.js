@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import socket from './Socketio';
 import DiceTray3D from './DiceTray3D';
+import TitleDie3D from './TitleDie3D';
 import Leaderboard from './Leaderboard';
 import useVoiceChat from './useVoiceChat';
 import './style.css';
@@ -26,7 +27,8 @@ export default function App() {
     () => localStorage.getItem('yatzee_name') || ''
   );
   const [joinCode, setJoinCode] = useState(() => getRoomCodeFromUrl());
-  const [gameType, setGameType] = useState('Doublebonus');
+  const [gameType, setGameType] = useState('Double Bonus');
+  const [matchType, setMatchType] = useState('single'); // 'single' | 'bo3'
   const [roomState, setRoomState] = useState(null);
   const [rollPacket, setRollPacket] = useState(null);
   const [isAnimating, setIsAnimating] = useState(false);
@@ -176,7 +178,7 @@ export default function App() {
     const name = playerName.trim() || 'Herve';
     saveName(name);
 
-    socket.emit('room:create', { playerName: name, gameType }, (res) => {
+    socket.emit('room:create', { playerName: name, gameType, matchType }, (res) => {
       if (!res || !res.ok) {
         setErrorMsg(res?.error || 'Could not create room.');
         return;
@@ -249,6 +251,13 @@ export default function App() {
   const handleStartGame = () => {
     setErrorMsg('');
     socket.emit('room:start', {}, (res) => {
+      if (res && !res.ok) setErrorMsg(res.error);
+    });
+  };
+
+  const handleNextMatchGame = () => {
+    setErrorMsg('');
+    socket.emit('room:nextMatchGame', {}, (res) => {
       if (res && !res.ok) setErrorMsg(res.error);
     });
   };
@@ -387,7 +396,7 @@ export default function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <span className="brand-dice" aria-hidden="true">🎲</span>
+          <TitleDie3D size={44} />
           <h1>Yatzee 3D</h1>
           {roomState && (
             <span className="room-pill">Room {roomState.code}</span>
@@ -507,10 +516,24 @@ export default function App() {
                       value={gameType}
                       onChange={(e) => setGameType(e.target.value)}
                     >
-                      <option value="Doublebonus">
-                        Double / Triple Bonus (2x on 1st roll, 3x on next!)
+                      <option value="Simple">Simple (Classic 1x)</option>
+                      <option value="Double Bonus">
+                        Double Bonus (2x on 1st roll combos)
                       </option>
-                      <option value="Classic">Classic Yatzee</option>
+                      <option value="Triple Bonus">
+                        Triple Bonus (2x on 1st roll, 3x on next streak!)
+                      </option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="match-format">Match Format</label>
+                    <select
+                      id="match-format"
+                      value={matchType}
+                      onChange={(e) => setMatchType(e.target.value)}
+                    >
+                      <option value="single">Single Game</option>
+                      <option value="bo3">Best of 3 (First to 2 Wins)</option>
                     </select>
                   </div>
                   <button
@@ -608,13 +631,39 @@ export default function App() {
                     })
                   }
                 >
-                  <option value="Doublebonus">
-                    Double / Triple Bonus (2x on 1st roll, 3x on next!)
+                  <option value="Simple">Simple (Classic 1x)</option>
+                  <option value="Double Bonus">
+                    Double Bonus (2x on 1st roll combos)
                   </option>
-                  <option value="Classic">Classic Yatzee</option>
+                  <option value="Triple Bonus">
+                    Triple Bonus (2x on 1st roll, 3x on next streak!)
+                  </option>
                 </select>
               ) : (
                 <strong>{roomState.gameType}</strong>
+              )}
+            </div>
+
+            <div className="lobby-mode">
+              <span>Match: </span>
+              {isHost ? (
+                <select
+                  value={roomState.matchType}
+                  onChange={(e) =>
+                    socket.emit('room:setMatchType', {
+                      matchType: e.target.value,
+                    })
+                  }
+                >
+                  <option value="single">Single Game</option>
+                  <option value="bo3">Best of 3 (First to 2 Wins)</option>
+                </select>
+              ) : (
+                <strong>
+                  {roomState.matchType === 'bo3'
+                    ? 'Best of 3 (First to 2 Wins)'
+                    : 'Single Game'}
+                </strong>
               )}
             </div>
 
@@ -706,11 +755,49 @@ export default function App() {
           <div className="game-layout">
             <section className="stage-col">
               <div className="turn-bar">
-                {roomState.status === 'finished' ? (
+                {roomState.status === 'round_over' ? (
                   <div className="winner-banner">
                     <span>
-                      🏆 Game Over! Winner:{' '}
+                      🎉 Game {roomState.gameNumber} Winner:{' '}
+                      <strong>{roomState.lastGameWinners.join(' & ')}</strong>
+                      {' · '}
+                      <span className="series-inline">
+                        {roomState.players
+                          .map((p) => `${p.name} ${p.matchWins}`)
+                          .join(' – ')}
+                      </span>
+                    </span>
+                    {isHost ? (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={handleNextMatchGame}
+                      >
+                        🎲 Start Game {roomState.gameNumber + 1}
+                      </button>
+                    ) : (
+                      <span className="muted">
+                        Waiting for host to start Game {roomState.gameNumber + 1}…
+                      </span>
+                    )}
+                  </div>
+                ) : roomState.status === 'finished' ? (
+                  <div className="winner-banner">
+                    <span>
+                      🏆{' '}
+                      {roomState.matchType === 'bo3'
+                        ? 'Best of 3 Champion: '
+                        : 'Game Over! Winner: '}
                       <strong>{roomState.winners.join(' & ')}</strong>
+                      {roomState.matchType === 'bo3' && (
+                        <span className="series-inline">
+                          {' ('}
+                          {roomState.players
+                            .map((p) => `${p.name} ${p.matchWins}`)
+                            .join(' – ')}
+                          {')'}
+                        </span>
+                      )}
                     </span>
                     {isHost && (
                       <button
@@ -718,7 +805,9 @@ export default function App() {
                         className="btn-primary"
                         onClick={handleStartGame}
                       >
-                        Play Again
+                        {roomState.matchType === 'bo3'
+                          ? 'New Best of 3'
+                          : 'Play Again'}
                       </button>
                     )}
                   </div>
@@ -733,6 +822,11 @@ export default function App() {
                       <span className="roll-counter">
                         Roll {roomState.rollsUsed} / {roomState.maxRolls}
                       </span>
+                      {roomState.matchType === 'bo3' && (
+                        <span className="series-badge">
+                          🏆 Bo3 · Game {roomState.gameNumber}/3
+                        </span>
+                      )}
                       {roomState.tripleBonusReady && (
                         <span className="triple-badge">
                           🔥 3x Triple Bonus Ready!
@@ -948,6 +1042,14 @@ export default function App() {
                                 className={`dot ${p.connected ? 'on' : 'off'}`}
                               />
                               {p.name}
+                              {roomState.matchType === 'bo3' && (
+                                <span
+                                  className="match-wins-pip"
+                                  title={`Best of 3 wins: ${p.matchWins}/2`}
+                                >
+                                  ★{p.matchWins}
+                                </span>
+                              )}
                               {p.bonusStreak >= 1 && (
                                 <span
                                   className="voice-mini"

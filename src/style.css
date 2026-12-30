@@ -1315,3 +1315,43 @@ select:focus {
     position: static;
   }
 }
+
+
+/* Best of 3 Match Badges */
+.series-badge {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(212, 168, 83, 0.22);
+  color: #f9e3b0;
+  border: 1px solid rgba(212, 168, 83, 0.5);
+}
+
+.series-inline {
+  font-size: 0.9rem;
+  color: #c6f6d5;
+  font-weight: 600;
+}
+
+.match-wins-pip {
+  margin-left: 5px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #ffe082;
+  background: rgba(212, 168, 83, 0.24);
+  border: 1px solid rgba(212, 168, 83, 0.45);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+
+/* 3D Animated Title Die */
+.title-die-3d {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
