@@ -508,20 +508,16 @@ select:focus {
   padding: 14px;
   border-radius: 18px;
   background:
-    repeating-linear-gradient(
-      92deg,
+    repeating-linear-gradient(92deg,
       rgba(255, 210, 160, 0.04) 0px,
       rgba(255, 210, 160, 0.04) 2px,
       transparent 2px,
-      transparent 8px
-    ),
-    repeating-linear-gradient(
-      178deg,
+      transparent 8px),
+    repeating-linear-gradient(178deg,
       rgba(20, 8, 2, 0.16) 0px,
       rgba(20, 8, 2, 0.16) 3px,
       transparent 3px,
-      transparent 14px
-    ),
+      transparent 14px),
     linear-gradient(145deg, #7c4221 0%, #522811 42%, #3a1a0a 100%);
   border: 2px solid #8e522d;
   box-shadow:
@@ -549,10 +545,25 @@ select:focus {
   z-index: 2;
 }
 
-.stud-tl { top: 6px; left: 6px; }
-.stud-tr { top: 6px; right: 6px; }
-.stud-bl { bottom: 6px; left: 6px; }
-.stud-br { bottom: 6px; right: 6px; }
+.stud-tl {
+  top: 6px;
+  left: 6px;
+}
+
+.stud-tr {
+  top: 6px;
+  right: 6px;
+}
+
+.stud-bl {
+  bottom: 6px;
+  left: 6px;
+}
+
+.stud-br {
+  bottom: 6px;
+  right: 6px;
+}
 
 .score-board-velvet {
   position: relative;
@@ -703,9 +714,11 @@ select:focus {
   .game-layout {
     grid-template-columns: 1fr;
   }
+
   .landing-split {
     grid-template-columns: 1fr;
   }
+
   .dice-tray-canvas {
     height: 310px;
   }
@@ -802,10 +815,12 @@ select:focus {
     transform: translate(-50%, 0) scale(0.6);
     opacity: 0;
   }
+
   15% {
     transform: translate(-50%, -24px) scale(1.15);
     opacity: 1;
   }
+
   100% {
     transform: translate(-50%, -210px) scale(0.95);
     opacity: 0;
@@ -1131,23 +1146,38 @@ select:focus {
 }
 
 
-/* Mobile Board / Scorecard Page Toggle */
+/* Mobile Slide-Over Scorecard Drawer */
 .mobile-tab-bar,
-.mobile-pick-score {
+.mobile-pick-score,
+.mobile-drawer-backdrop,
+.mobile-edge-handle,
+.mobile-close-drawer {
   display: none;
 }
 
+.score-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 @media (max-width: 920px) {
+  .game-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
   .mobile-tab-bar {
     position: sticky;
     top: 4px;
-    z-index: 60;
+    z-index: 90;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0;
     padding: 5px;
-    background: rgba(15, 27, 38, 0.92);
-    border: 1px solid rgba(212, 168, 83, 0.32);
+    background: rgba(15, 27, 38, 0.94);
+    border: 1px solid rgba(212, 168, 83, 0.35);
     border-radius: 13px;
     backdrop-filter: blur(10px);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
@@ -1206,35 +1236,71 @@ select:focus {
     font-size: 0.88rem;
   }
 
-  /* Thumb-following horizontal scroll-snap pager between Board and Scorecard */
-  .game-shell {
+  .mobile-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: #050a10;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 70;
+  }
+
+  .mobile-drawer-backdrop.visible {
+    pointer-events: auto;
+  }
+
+  .mobile-edge-handle {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    position: fixed;
+    right: 0;
+    top: 46%;
+    transform: translateY(-50%);
+    z-index: 65;
+    padding: 12px 6px 12px 8px;
+    border-radius: 12px 0 0 12px;
+    background: linear-gradient(180deg, #7c4221 0%, #4e2510 100%);
+    border: 1.5px solid #d4a853;
+    border-right: none;
+    color: #f9e3b0;
+    font-size: 0.95rem;
+    box-shadow: -4px 4px 14px rgba(0, 0, 0, 0.55);
+  }
+
+  .mobile-close-drawer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 10px;
+    font-size: 1rem;
   }
 
   .game-layout {
-    display: flex;
-    flex-direction: row;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    gap: 0;
+    display: block;
   }
 
-  .game-layout::-webkit-scrollbar {
-    display: none;
-  }
-
-  .game-layout .stage-col,
+  /* Scorecard slides OVER the 3D game from the right, tracking your thumb 1:1 */
   .game-layout .score-col {
-    flex: 0 0 100%;
-    width: 100%;
-    min-width: 100%;
-    scroll-snap-align: start;
-    scroll-snap-stop: always;
-    padding: 0 2px;
+    position: fixed;
+    top: 64px;
+    right: 0;
+    bottom: 0;
+    width: min(94vw, 440px);
+    z-index: 80;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 10px calc(24px + env(safe-area-inset-bottom, 0px));
+    transform: translate3d(var(--drawer-offset, 100%), 0, 0);
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .game-layout .score-col.is-dragging {
+    transition: none;
   }
 
   /* Make the 3D dice tray big & tall on phones */

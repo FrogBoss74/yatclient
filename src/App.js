@@ -39,21 +39,24 @@ export default function App() {
   const [floatingReactions, setFloatingReactions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
-  const [mobileTab, setMobileTab] = useState('board'); // 'board' | 'score'
-  const [slideProgress, setSlideProgress] = useState(0); // 0 = board, 1 = scorecard
+  const [scoreDrawerOpen, setScoreDrawerOpen] = useState(false);
+  const [drawerProgress, setDrawerProgress] = useState(0); // 0 = closed (off-right), 1 = open (over board)
+  const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
 
   const chatEndRef = useRef(null);
   const toastTimerRef = useRef(null);
-  const pagerRef = useRef(null);
+  const dragRef = useRef(null);
 
-  const scrollToMobileTab = (tab) => {
-    setMobileTab(tab);
-    const el = pagerRef.current;
-    if (!el || window.innerWidth > 920) return;
-    el.scrollTo({
-      left: tab === 'score' ? el.clientWidth : 0,
-      behavior: 'smooth',
-    });
+  const openScoreDrawer = () => {
+    setIsDraggingDrawer(false);
+    setScoreDrawerOpen(true);
+    setDrawerProgress(1);
+  };
+
+  const closeScoreDrawer = () => {
+    setIsDraggingDrawer(false);
+    setScoreDrawerOpen(false);
+    setDrawerProgress(0);
   };
 
   const {
@@ -86,19 +89,19 @@ export default function App() {
     const onRolled = ({ roll, state }) => {
       setRoomState(state);
       setRollPacket(roll);
-      scrollToMobileTab('board');
+      closeScoreDrawer();
     };
     const onScored = ({ scored, state }) => {
       setRoomState(state);
-      scrollToMobileTab('board');
+      closeScoreDrawer();
       if (scored) {
         const label = state.scoreLabels[scored.rowIndex] || 'category';
         const multTag =
           scored.multiplier === 3
             ? ' 🔥 (3x TRIPLE BONUS!)'
             : scored.multiplier === 2
-            ? ' ✨ (2x Double Bonus!)'
-            : '';
+              ? ' ✨ (2x Double Bonus!)'
+              : '';
         showToast(
           `${scored.playerName} scored ${scored.points} on ${label}!${multTag}`
         );
@@ -292,22 +295,69 @@ export default function App() {
     socket.emit('emoji:react', { emoji });
   };
 
-  const handlePagerScroll = () => {
-    const el = pagerRef.current;
-    if (!el || window.innerWidth > 920 || el.clientWidth === 0) return;
-    const progress = Math.max(0, Math.min(1, el.scrollLeft / el.clientWidth));
-    setSlideProgress(progress);
-    const nextTab = progress > 0.5 ? 'score' : 'board';
-    if (nextTab !== mobileTab) {
-      setMobileTab(nextTab);
+  const handleTouchStart = (e) => {
+    if (window.innerWidth > 920 || e.touches.length !== 1) return;
+    dragRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      startTime: Date.now(),
+      initialOpen: scoreDrawerOpen,
+      axis: null, // 'x' | 'y'
+      lastProgress: scoreDrawerOpen ? 1 : 0,
+    };
+  };
+
+  const handleTouchMove = (e) => {
+    const d = dragRef.current;
+    if (!d || window.innerWidth > 920 || e.touches.length !== 1) return;
+
+    const dx = e.touches[0].clientX - d.startX;
+    const dy = e.touches[0].clientY - d.startY;
+
+    if (!d.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      d.axis = Math.abs(dx) > Math.abs(dy) * 1.1 ? 'x' : 'y';
+      if (d.axis === 'x') {
+        setIsDraggingDrawer(true);
+      }
     }
+
+    if (d.axis !== 'x') return;
+
+    const width = Math.max(window.innerWidth, 320);
+    // Swipe left (dx < 0) pulls scorecard in over the board; swipe right (dx > 0) pushes it away
+    const raw = d.initialOpen ? 1 - dx / width : -dx / width;
+    const progress = Math.max(0, Math.min(1, raw));
+    d.lastProgress = progress;
+    setDrawerProgress(progress);
+  };
+
+  const handleTouchEnd = (e) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || d.axis !== 'x') return;
+
+    const endX = e.changedTouches[0]?.clientX ?? d.startX;
+    const dx = endX - d.startX;
+    const dt = Math.max(Date.now() - d.startTime, 1);
+    const velocity = dx / dt; // px/ms (negative = fast flick left)
+
+    let shouldOpen;
+    if (d.initialOpen) {
+      shouldOpen = !(d.lastProgress < 0.78 || velocity > 0.35);
+    } else {
+      shouldOpen = d.lastProgress > 0.22 || velocity < -0.35;
+    }
+
+    if (shouldOpen) openScoreDrawer();
+    else closeScoreDrawer();
   };
 
   const isHost = Boolean(roomState && roomState.hostSocketId === mySocketId);
   const isMyTurn = Boolean(
     roomState &&
-      roomState.status === 'playing' &&
-      roomState.currentPlayerSocketId === mySocketId
+    roomState.status === 'playing' &&
+    roomState.currentPlayerSocketId === mySocketId
   );
   const currentPlayer =
     roomState && roomState.players[roomState.currentPlayerIndex];
@@ -324,9 +374,9 @@ export default function App() {
 
   const canUndoNow = Boolean(
     roomState &&
-      !isAnimating &&
-      roomState.canUndoSocketId &&
-      roomState.canUndoSocketId === mySocketId
+    !isAnimating &&
+    roomState.canUndoSocketId &&
+    roomState.canUndoSocketId === mySocketId
   );
 
   const rollsLeft = roomState
@@ -588,29 +638,39 @@ export default function App() {
 
       {/* ACTIVE GAME & FINISHED SCREEN */}
       {roomState && roomState.status !== 'lobby' && (
-        <main className="game-shell">
-          {/* Mobile Board / Scorecard Page Toggle with live thumb-tracked slider */}
+        <main
+          className="game-shell"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+        >
+          {/* Mobile Board / Scorecard Toggle with live thumb-tracked slider */}
           <div className="mobile-tab-bar" role="tablist" aria-label="Game view">
             <div
               className="mobile-tab-slider"
-              style={{ transform: `translateX(${slideProgress * 100}%)` }}
+              style={{
+                transform: `translateX(${drawerProgress * 100}%)`,
+                transition: isDraggingDrawer
+                  ? 'none'
+                  : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
               aria-hidden="true"
             />
             <button
               type="button"
               role="tab"
-              aria-selected={mobileTab === 'board'}
-              className={`mobile-tab-btn ${mobileTab === 'board' ? 'active' : ''}`}
-              onClick={() => scrollToMobileTab('board')}
+              aria-selected={!scoreDrawerOpen}
+              className={`mobile-tab-btn ${drawerProgress < 0.5 ? 'active' : ''}`}
+              onClick={closeScoreDrawer}
             >
               🎲 Dice Board
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={mobileTab === 'score'}
-              className={`mobile-tab-btn ${mobileTab === 'score' ? 'active' : ''}`}
-              onClick={() => scrollToMobileTab('score')}
+              aria-selected={scoreDrawerOpen}
+              className={`mobile-tab-btn ${drawerProgress >= 0.5 ? 'active' : ''}`}
+              onClick={openScoreDrawer}
             >
               📋 Scorecard
               {isMyTurn && !isAnimating && roomState.rollsUsed > 0 && (
@@ -619,327 +679,359 @@ export default function App() {
             </button>
           </div>
 
+          {/* Mobile dimmed backdrop behind the sliding Scorecard drawer */}
           <div
-            ref={pagerRef}
-            className="game-layout"
-            onScroll={handlePagerScroll}
-          >
-          <section className="stage-col">
-            <div className="turn-bar">
-              {roomState.status === 'finished' ? (
-                <div className="winner-banner">
-                  <span>
-                    🏆 Game Over! Winner:{' '}
-                    <strong>{roomState.winners.join(' & ')}</strong>
-                  </span>
-                  {isHost && (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={handleStartGame}
-                    >
-                      Play Again
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <div className="turn-info">
-                    <span className="turn-indicator">
-                      {isMyTurn
-                        ? 'Your turn!'
-                        : `${currentPlayer?.name || 'Player'}'s turn`}
+            className={`mobile-drawer-backdrop ${drawerProgress > 0.01 ? 'visible' : ''}`}
+            style={{
+              opacity: drawerProgress * 0.68,
+              transition: isDraggingDrawer ? 'none' : 'opacity 0.32s ease',
+            }}
+            onClick={closeScoreDrawer}
+            aria-hidden="true"
+          />
+
+          {/* Subtle right-edge grab handle hinting you can pull the Scorecard over the board */}
+          {!scoreDrawerOpen && !isDraggingDrawer && (
+            <button
+              type="button"
+              className="mobile-edge-handle"
+              onClick={openScoreDrawer}
+              aria-label="Slide Scorecard over board"
+            >
+              <span>‹</span>
+              <span>📋</span>
+            </button>
+          )}
+
+          <div className="game-layout">
+            <section className="stage-col">
+              <div className="turn-bar">
+                {roomState.status === 'finished' ? (
+                  <div className="winner-banner">
+                    <span>
+                      🏆 Game Over! Winner:{' '}
+                      <strong>{roomState.winners.join(' & ')}</strong>
                     </span>
-                    <span className="roll-counter">
-                      Roll {roomState.rollsUsed} / {roomState.maxRolls}
-                    </span>
-                    {roomState.tripleBonusReady && (
-                      <span className="triple-badge">
-                        🔥 3x Triple Bonus Ready!
-                      </span>
-                    )}
-                    {roomState.tripleBonusActive && !isAnimating && (
-                      <span className="triple-badge">
-                        🔥 3x TRIPLE BONUS!
-                      </span>
-                    )}
-                    {roomState.doubleBonusActive && !isAnimating && (
-                      <span className="double-badge">2x Doublebonus!</span>
-                    )}
-                  </div>
-                  <div className="turn-actions">
-                    {canUndoNow && (
+                    {isHost && (
                       <button
                         type="button"
-                        className="btn-undo"
-                        onClick={handleUndoScore}
-                        title="Undo your last score before the next player rolls"
+                        className="btn-primary"
+                        onClick={handleStartGame}
                       >
-                        ↩️ Undo Score
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-primary btn-roll"
-                      onClick={handleRoll}
-                      disabled={!canRollNow}
-                    >
-                      {isAnimating
-                        ? 'Rolling…'
-                        : roomState.rollsUsed === 0
-                        ? '🎲 Roll Dice'
-                        : `🎲 Roll Again (${rollsLeft} left)`}
-                    </button>
-                    {isMyTurn && !isAnimating && roomState.rollsUsed > 0 && (
-                      <button
-                        type="button"
-                        className="btn-secondary mobile-pick-score"
-                        onClick={() => scrollToMobileTab('score')}
-                      >
-                        📋 Pick Score →
+                        Play Again
                       </button>
                     )}
                   </div>
-                </>
-              )}
-            </div>
-
-            {/* 3D Dice Tray + Floating Emoji Reactions Overlay */}
-            <div className="tray-stage">
-              <DiceTray3D
-                diceValues={roomState.dice}
-                holdMask={roomState.holdMask}
-                rollPacket={rollPacket}
-                finalStates={roomState.finalStates}
-                canHold={canHoldNow}
-                soundEnabled={soundEnabled}
-                onToggleHold={handleToggleHold}
-                onAnimationStateChange={setIsAnimating}
-              />
-
-              <div className="emoji-overlay" aria-hidden="true">
-                {floatingReactions.map((r) => (
-                  <div
-                    key={r.id}
-                    className="floating-emoji"
-                    style={{ left: `${r.leftPct}%` }}
-                  >
-                    <span className="floating-emoji-char">{r.emoji}</span>
-                    <span className="floating-emoji-sender">{r.sender}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Quick Emoji Reaction Bar */}
-            <div className="reaction-bar">
-              <span className="reaction-label">React:</span>
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  className="btn-reaction"
-                  onClick={() => handleQuickReact(emoji)}
-                  title={`Send ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-
-            {/* Accessible die pills underneath for quick hold/status */}
-            <div className="dice-pills">
-              {roomState.dice.map((val, idx) => {
-                const held = Boolean(roomState.holdMask[idx]);
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    className={`die-pill ${held ? 'held' : ''}`}
-                    disabled={!canHoldNow}
-                    onClick={() => handleToggleHold(idx)}
-                  >
-                    <span className="die-pill-val">
-                      {isAnimating ? '·' : val || '–'}
-                    </span>
-                    <span className="die-pill-sub">
-                      {held ? 'HELD' : canHoldNow ? 'Hold' : `Die ${idx + 1}`}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Live Room Chat with Emoji Picker */}
-            <div className="card chat-card">
-              <div className="chat-messages">
-                {(!roomState.chat || roomState.chat.length === 0) && (
-                  <p className="muted chat-empty">
-                    Say hi to your opponent here!
-                  </p>
+                ) : (
+                  <>
+                    <div className="turn-info">
+                      <span className="turn-indicator">
+                        {isMyTurn
+                          ? 'Your turn!'
+                          : `${currentPlayer?.name || 'Player'}'s turn`}
+                      </span>
+                      <span className="roll-counter">
+                        Roll {roomState.rollsUsed} / {roomState.maxRolls}
+                      </span>
+                      {roomState.tripleBonusReady && (
+                        <span className="triple-badge">
+                          🔥 3x Triple Bonus Ready!
+                        </span>
+                      )}
+                      {roomState.tripleBonusActive && !isAnimating && (
+                        <span className="triple-badge">
+                          🔥 3x TRIPLE BONUS!
+                        </span>
+                      )}
+                      {roomState.doubleBonusActive && !isAnimating && (
+                        <span className="double-badge">2x Doublebonus!</span>
+                      )}
+                    </div>
+                    <div className="turn-actions">
+                      {canUndoNow && (
+                        <button
+                          type="button"
+                          className="btn-undo"
+                          onClick={handleUndoScore}
+                          title="Undo your last score before the next player rolls"
+                        >
+                          ↩️ Undo Score
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-primary btn-roll"
+                        onClick={handleRoll}
+                        disabled={!canRollNow}
+                      >
+                        {isAnimating
+                          ? 'Rolling…'
+                          : roomState.rollsUsed === 0
+                            ? '🎲 Roll Dice'
+                            : `🎲 Roll Again (${rollsLeft} left)`}
+                      </button>
+                      {isMyTurn && !isAnimating && roomState.rollsUsed > 0 && (
+                        <button
+                          type="button"
+                          className="btn-secondary mobile-pick-score"
+                          onClick={openScoreDrawer}
+                        >
+                          📋 Pick Score →
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
-                {(roomState.chat || []).map((m) => (
-                  <div key={m.id} className="chat-line">
-                    <strong>{m.sender}:</strong> <span>{m.text}</span>
-                  </div>
-                ))}
-                <div ref={chatEndRef} />
               </div>
 
-              {showEmojiPicker && (
-                <div className="emoji-picker-strip">
-                  {CHAT_EMOJIS.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      className="btn-emoji-pick"
-                      onClick={() => setChatInput((prev) => prev + em)}
+              {/* 3D Dice Tray + Floating Emoji Reactions Overlay */}
+              <div className="tray-stage">
+                <DiceTray3D
+                  diceValues={roomState.dice}
+                  holdMask={roomState.holdMask}
+                  rollPacket={rollPacket}
+                  finalStates={roomState.finalStates}
+                  canHold={canHoldNow}
+                  soundEnabled={soundEnabled}
+                  onToggleHold={handleToggleHold}
+                  onAnimationStateChange={setIsAnimating}
+                />
+
+                <div className="emoji-overlay" aria-hidden="true">
+                  {floatingReactions.map((r) => (
+                    <div
+                      key={r.id}
+                      className="floating-emoji"
+                      style={{ left: `${r.leftPct}%` }}
                     >
-                      {em}
-                    </button>
+                      <span className="floating-emoji-char">{r.emoji}</span>
+                      <span className="floating-emoji-sender">{r.sender}</span>
+                    </div>
                   ))}
                 </div>
-              )}
+              </div>
 
-              <form className="chat-form" onSubmit={handleSendChat}>
-                <button
-                  type="button"
-                  className="btn-ghost btn-emoji-toggle"
-                  onClick={() => setShowEmojiPicker((v) => !v)}
-                  title="Insert emoji"
-                >
-                  😊
-                </button>
-                <input
-                  type="text"
-                  placeholder="Type a message…"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  maxLength={300}
-                />
-                <button type="submit" className="btn-secondary">
-                  Send
-                </button>
-              </form>
-            </div>
-          </section>
+              {/* Quick Emoji Reaction Bar */}
+              <div className="reaction-bar">
+                <span className="reaction-label">React:</span>
+                {QUICK_REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="btn-reaction"
+                    onClick={() => handleQuickReact(emoji)}
+                    title={`Send ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
 
-          {/* SCORECARD (3D Wood & Green Velvet Board) */}
-          <aside className="score-col">
-            <div className="score-board-frame">
-              <span className="brass-stud stud-tl" aria-hidden="true" />
-              <span className="brass-stud stud-tr" aria-hidden="true" />
-              <span className="brass-stud stud-bl" aria-hidden="true" />
-              <span className="brass-stud stud-br" aria-hidden="true" />
-              <div className="score-board-velvet">
-                <div className="score-header">
-                  <h3>Scorecard</h3>
-                  <span className="mode-pill">{roomState.gameType}</span>
+              {/* Accessible die pills underneath for quick hold/status */}
+              <div className="dice-pills">
+                {roomState.dice.map((val, idx) => {
+                  const held = Boolean(roomState.holdMask[idx]);
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`die-pill ${held ? 'held' : ''}`}
+                      disabled={!canHoldNow}
+                      onClick={() => handleToggleHold(idx)}
+                    >
+                      <span className="die-pill-val">
+                        {isAnimating ? '·' : val || '–'}
+                      </span>
+                      <span className="die-pill-sub">
+                        {held ? 'HELD' : canHoldNow ? 'Hold' : `Die ${idx + 1}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Live Room Chat with Emoji Picker */}
+              <div className="card chat-card">
+                <div className="chat-messages">
+                  {(!roomState.chat || roomState.chat.length === 0) && (
+                    <p className="muted chat-empty">
+                      Say hi to your opponent here!
+                    </p>
+                  )}
+                  {(roomState.chat || []).map((m) => (
+                    <div key={m.id} className="chat-line">
+                      <strong>{m.sender}:</strong> <span>{m.text}</span>
+                    </div>
+                  ))}
+                  <div ref={chatEndRef} />
                 </div>
 
-              <table className="score-table">
-                <thead>
-                  <tr>
-                    <th>Category</th>
-                    {roomState.players.map((p, idx) => {
-                      const active =
-                        roomState.status === 'playing' &&
-                        idx === roomState.currentPlayerIndex;
-                      const onVoice = voicePeerIds.includes(p.socketId);
-                      return (
-                        <th
-                          key={p.id}
-                          className={active ? 'player-active' : 'player-idle'}
-                        >
-                          <span
-                            className={`dot ${p.connected ? 'on' : 'off'}`}
-                          />
-                          {p.name}
-                          {p.bonusStreak >= 1 && (
-                            <span
-                              className="voice-mini"
-                              title="Next 1st-roll combo is 3x Triple Bonus!"
-                            >
-                              🔥
-                            </span>
-                          )}
-                          {onVoice && (
-                            <span className="voice-mini" title="In voice chat">
-                              🎙️
-                            </span>
-                          )}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {roomState.scoreLabels.map((label, rIdx) => {
-                    const isBonus = rIdx === BONUS_ROW;
-                    const isTotal = rIdx === TOTAL_ROW;
-                    const clickable =
-                      isMyTurn &&
-                      !isAnimating &&
-                      Boolean(roomState.enableClick[rIdx]);
-                    const previewVal =
-                      !isAnimating && roomState.enableClick[rIdx]
-                        ? roomState.scorePreview[rIdx]
-                        : '';
-
-                    return (
-                      <tr
-                        key={label}
-                        className={
-                          isBonus
-                            ? 'row-bonus'
-                            : isTotal
-                            ? 'row-total'
-                            : clickable
-                            ? 'row-clickable'
-                            : ''
-                        }
+                {showEmojiPicker && (
+                  <div className="emoji-picker-strip">
+                    {CHAT_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        className="btn-emoji-pick"
+                        onClick={() => setChatInput((prev) => prev + em)}
                       >
-                        <td
-                          className="cat-cell"
-                          onClick={
-                            clickable ? () => handleSelectScore(rIdx) : undefined
-                          }
-                        >
-                          <span>{label}</span>
-                          {clickable && (
-                            <span className="preview-chip">+{previewVal}</span>
-                          )}
-                        </td>
-                        {roomState.players.map((p, pIdx) => {
-                          const cellVal = p.scores[rIdx];
-                          const isActivePlayerCell =
-                            pIdx === roomState.currentPlayerIndex &&
-                            clickable &&
-                            cellVal === '';
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <form className="chat-form" onSubmit={handleSendChat}>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-emoji-toggle"
+                    onClick={() => setShowEmojiPicker((v) => !v)}
+                    title="Insert emoji"
+                  >
+                    😊
+                  </button>
+                  <input
+                    type="text"
+                    placeholder="Type a message…"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    maxLength={300}
+                  />
+                  <button type="submit" className="btn-secondary">
+                    Send
+                  </button>
+                </form>
+              </div>
+            </section>
+
+            {/* SCORECARD (3D Wood & Green Velvet Board — slides over game on mobile!) */}
+            <aside
+              className={`score-col ${isDraggingDrawer ? 'is-dragging' : ''}`}
+              style={{ '--drawer-offset': `${(1 - drawerProgress) * 100}%` }}
+            >
+              <div className="score-board-frame">
+                <span className="brass-stud stud-tl" aria-hidden="true" />
+                <span className="brass-stud stud-tr" aria-hidden="true" />
+                <span className="brass-stud stud-bl" aria-hidden="true" />
+                <span className="brass-stud stud-br" aria-hidden="true" />
+                <div className="score-board-velvet">
+                  <div className="score-header">
+                    <h3>Scorecard</h3>
+                    <div className="score-header-right">
+                      <span className="mode-pill">{roomState.gameType}</span>
+                      <button
+                        type="button"
+                        className="btn-ghost mobile-close-drawer"
+                        onClick={closeScoreDrawer}
+                        aria-label="Close Scorecard"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  <table className="score-table">
+                    <thead>
+                      <tr>
+                        <th>Category</th>
+                        {roomState.players.map((p, idx) => {
+                          const active =
+                            roomState.status === 'playing' &&
+                            idx === roomState.currentPlayerIndex;
+                          const onVoice = voicePeerIds.includes(p.socketId);
                           return (
-                            <td
+                            <th
                               key={p.id}
-                              className={`val-cell ${
-                                isActivePlayerCell ? 'val-preview' : ''
-                              }`}
-                              onClick={
-                                isActivePlayerCell
-                                  ? () => handleSelectScore(rIdx)
-                                  : undefined
-                              }
+                              className={active ? 'player-active' : 'player-idle'}
                             >
-                              {isActivePlayerCell ? previewVal : cellVal}
-                            </td>
+                              <span
+                                className={`dot ${p.connected ? 'on' : 'off'}`}
+                              />
+                              {p.name}
+                              {p.bonusStreak >= 1 && (
+                                <span
+                                  className="voice-mini"
+                                  title="Next 1st-roll combo is 3x Triple Bonus!"
+                                >
+                                  🔥
+                                </span>
+                              )}
+                              {onVoice && (
+                                <span className="voice-mini" title="In voice chat">
+                                  🎙️
+                                </span>
+                              )}
+                            </th>
                           );
                         })}
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody>
+                      {roomState.scoreLabels.map((label, rIdx) => {
+                        const isBonus = rIdx === BONUS_ROW;
+                        const isTotal = rIdx === TOTAL_ROW;
+                        const clickable =
+                          isMyTurn &&
+                          !isAnimating &&
+                          Boolean(roomState.enableClick[rIdx]);
+                        const previewVal =
+                          !isAnimating && roomState.enableClick[rIdx]
+                            ? roomState.scorePreview[rIdx]
+                            : '';
+
+                        return (
+                          <tr
+                            key={label}
+                            className={
+                              isBonus
+                                ? 'row-bonus'
+                                : isTotal
+                                  ? 'row-total'
+                                  : clickable
+                                    ? 'row-clickable'
+                                    : ''
+                            }
+                          >
+                            <td
+                              className="cat-cell"
+                              onClick={
+                                clickable ? () => handleSelectScore(rIdx) : undefined
+                              }
+                            >
+                              <span>{label}</span>
+                              {clickable && (
+                                <span className="preview-chip">+{previewVal}</span>
+                              )}
+                            </td>
+                            {roomState.players.map((p, pIdx) => {
+                              const cellVal = p.scores[rIdx];
+                              const isActivePlayerCell =
+                                pIdx === roomState.currentPlayerIndex &&
+                                clickable &&
+                                cellVal === '';
+                              return (
+                                <td
+                                  key={p.id}
+                                  className={`val-cell ${isActivePlayerCell ? 'val-preview' : ''
+                                    }`}
+                                  onClick={
+                                    isActivePlayerCell
+                                      ? () => handleSelectScore(rIdx)
+                                      : undefined
+                                  }
+                                >
+                                  {isActivePlayerCell ? previewVal : cellVal}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          </aside>
+            </aside>
           </div>
         </main>
       )}
