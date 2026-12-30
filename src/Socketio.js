@@ -1,64 +1,22 @@
-import {io} from "https://cdn.socket.io/4.5.4/socket.io.esm.min.js";
+import { io } from 'socket.io-client';
 
-const socketio = io("http://127.0.0.1:8000",{
-  withCredentials: true,
-  extraHeaders: {
-    "Authorization": "abcd"
-  },
-  query: {
-    token:'abc'
+function getServerUrl() {
+  if (process.env.REACT_APP_SERVER_URL) {
+    return process.env.REACT_APP_SERVER_URL;
   }
+  // In local CRA dev (port 3000), connect to the local Node server on port 8000.
+  // In production (Render / Railway / etc.), the Node server serves the React build on the same origin.
+  if (window.location.port === '3000') {
+    return `${window.location.protocol}//${window.location.hostname}:8000`;
+  }
+  return window.location.origin;
+}
+
+const socket = io(getServerUrl(), {
+  autoConnect: true,
+  reconnection: true,
+  reconnectionAttempts: 10,
+  reconnectionDelay: 1000,
 });
 
-
- var messages = document.getElementById('messages');
- var form = document.getElementById('form');
- var input = document.getElementById('input');
-
- form.addEventListener('submit', function (e) {
-   e.preventDefault();
-   if (input.value) {
-    socketio.emit('chat message', input.value);
-     input.value = '';
-   }
- });
-
-
-  socketio.on('connect', function () {
-    console.log('Client io connected');
-    let led = document.getElementById('connectorled');
-    led.classList.remove('redlight');
-    led.classList.add('greenlight');
-  
-  });
-
-  socketio.on('disconnect', function () {
-    console.log('Client disconnected');
-    let led = document.getElementById('connectorled');
-    led.classList.remove('greenlight');
-    led.classList.add('redlight');
-  });
-  
-  
-  socketio.on('chat message', function (msg) {
-    var item = document.createElement('li');
-    item.textContent = msg;
-    messages.appendChild(item);
-    window.scrollTo(0, document.body.scrollHeight);
-  });
-  
-  socketio.on('broadcast', function (msg) {
-    var item = document.createElement('li');
-    item.style = 'color:red; background-color: bisque; margin-left: 35px; margin: 0px 0px 0px auto;';
-    item.textContent = msg;
-    messages.appendChild(item);
-    window.scrollTo(0, document.body.scrollHeight);
-  });
-  
-
-//Object.freeze(socketio);
-
-export default socketio;
-
-
-
+export default socket;
