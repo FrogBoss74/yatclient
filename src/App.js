@@ -48,6 +48,7 @@ export default function App() {
   const chatEndRef = useRef(null);
   const toastTimerRef = useRef(null);
   const dragRef = useRef(null);
+  const activeRoomRef = useRef(null); // { code, playerName } for auto-rejoin after screen lock / reconnect
 
   const openScoreDrawer = () => {
     setIsDraggingDrawer(false);
@@ -78,12 +79,37 @@ export default function App() {
   };
 
   useEffect(() => {
+    const rejoinIfNeeded = () => {
+      const active = activeRoomRef.current;
+      if (!active || !socket.connected) return;
+      socket.emit(
+        'room:join',
+        { code: active.code, playerName: active.playerName },
+        (res) => {
+          if (res && res.ok) {
+            setMySocketId(socket.id);
+            setRoomState(res.state);
+          }
+        }
+      );
+    };
+
     const onConnect = () => {
       setConnected(true);
       setMySocketId(socket.id);
+      rejoinIfNeeded();
     };
     const onDisconnect = () => {
       setConnected(false);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (!socket.connected) {
+          socket.connect();
+        } else {
+          rejoinIfNeeded();
+        }
+      }
     };
     const onRoomState = (state) => {
       setRoomState(state);
@@ -142,6 +168,7 @@ export default function App() {
     socket.on('chat:message', onChatMessage);
     socket.on('emoji:reaction', onEmojiReaction);
     socket.on('leaderboard:update', onLeaderboardUpdate);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     if (socket.connected) {
       setConnected(true);
@@ -149,6 +176,7 @@ export default function App() {
     }
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:state', onRoomState);
@@ -183,6 +211,8 @@ export default function App() {
         setErrorMsg(res?.error || 'Could not create room.');
         return;
       }
+      activeRoomRef.current = { code: res.code, playerName: name };
+      setMySocketId(socket.id);
       setRoomState(res.state);
       const url = new URL(window.location.href);
       url.searchParams.set('room', res.code);
@@ -206,6 +236,8 @@ export default function App() {
         setErrorMsg(res?.error || 'Could not join room.');
         return;
       }
+      activeRoomRef.current = { code: res.code, playerName: name };
+      setMySocketId(socket.id);
       setRoomState(res.state);
       const url = new URL(window.location.href);
       url.searchParams.set('room', res.code);
@@ -214,6 +246,7 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
+    activeRoomRef.current = null;
     if (inVoice) leaveVoice();
     socket.emit('room:leave');
     setRoomState(null);

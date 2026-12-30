@@ -15,8 +15,9 @@ function getServerUrl() {
 const socket = io(getServerUrl(), {
   autoConnect: true,
   reconnection: true,
-  reconnectionAttempts: 10,
-  reconnectionDelay: 1000,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 800,
+  reconnectionDelayMax: 4000,
 });
 
 export default socket;

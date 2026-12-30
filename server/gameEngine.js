@@ -148,6 +148,7 @@ class RoomGame {
   ) {
     this.code = code;
     this.hostSocketId = hostSocketId;
+    this.originalHostName = (hostName || 'Player').trim().slice(0, 20) || 'Player';
     this.gameType = normalizeGameType(gameType);
     this.matchType = normalizeMatchType(matchType);
     this.status = 'lobby'; // 'lobby' | 'playing' | 'round_over' | 'finished'
@@ -171,14 +172,18 @@ class RoomGame {
 
   addPlayer(socketId, rawName) {
     const name = (rawName || 'Player').trim().slice(0, 20) || 'Player';
+    // Match existing player by name (handles both disconnected and fast mobile screen-unlock reconnects)
     const existing = this.players.find(
-      (p) => p.name.toLowerCase() === name.toLowerCase() && !p.connected
+      (p) => p.name.toLowerCase() === name.toLowerCase()
     );
     if (existing) {
       const oldSocketId = existing.socketId;
       existing.socketId = socketId;
       existing.connected = true;
-      if (this.hostSocketId === oldSocketId) {
+      if (
+        this.hostSocketId === oldSocketId ||
+        existing.name.toLowerCase() === this.originalHostName.toLowerCase()
+      ) {
         this.hostSocketId = socketId;
       }
       if (this.undoSnapshot && this.undoSnapshot.scorerSocketId === oldSocketId) {
